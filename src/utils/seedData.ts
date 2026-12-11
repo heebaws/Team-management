@@ -49,8 +49,8 @@ export const STARTER_PRODUCTS: Product[] = [
 export const STARTER_NOTICES: Notice[] = [
   {
     id: 'notice-1',
-    title: 'Weekly Binary Cycle & Rank Recognition — December Drive',
-    body: 'All confirmed purchases automatically credit both your personal BV and upline branch totals immediately. Weekly 12.5% binary matching settles every Sunday evening with full leftover BV carry-forward on your stronger branch.',
+    title: 'Branch Volume & Rank Recognition — December Drive',
+    body: 'All confirmed purchases automatically credit both your personal BV and upline branch totals immediately. Ranks upgrade upward automatically as your team branch volume grows.',
     category: 'Poster',
     posterUrl: '/src/assets/images/poster_rank_recognition_1796965840048.jpg',
     pinned: true,

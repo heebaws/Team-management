@@ -128,7 +128,7 @@ export function NoticeBoardView({
             Notice &amp; Poster Board
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Official announcements, payout schedules, and campaign posters visible to all members.
+            Official announcements, rank updates, and campaign posters visible to all members.
           </p>
         </div>
         {isAdmin && (

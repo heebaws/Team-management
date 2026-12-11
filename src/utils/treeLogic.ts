@@ -450,3 +450,30 @@ export function hasMemberIdentifierMatch(
     );
   });
 }
+
+export function canViewWeeklyPayouts(role: 'admin' | 'member' | undefined): boolean {
+  return role === 'admin';
+}
+
+export function getLeaderVolumeSummary(
+  member: Member,
+  downlineCount: number,
+  confirmedTeamOrders: number
+): {
+  matchedActiveBv: number;
+  b1ActiveBv: number;
+  b2ActiveBv: number;
+  downlineCount: number;
+  confirmedTeamOrders: number;
+} {
+  const b1 = Math.max(0, member.branch1ActiveBv);
+  const b2 = Math.max(0, member.branch2ActiveBv);
+  return {
+    matchedActiveBv: Math.min(b1, b2),
+    b1ActiveBv: b1,
+    b2ActiveBv: b2,
+    downlineCount: Math.max(0, downlineCount),
+    confirmedTeamOrders: Math.max(0, confirmedTeamOrders),
+  };
+}
+

@@ -22,7 +22,8 @@ function formatDate(iso: string): string {
 export function exportMembersDirectoryPdf(
   members: Member[],
   filterSummary: string,
-  settings: BusinessSettings
+  settings: BusinessSettings,
+  includePayouts = true
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const nowStr = new Date().toLocaleString('en-IN');
@@ -36,22 +37,23 @@ export function exportMembersDirectoryPdf(
   doc.text(`Filter: ${filterSummary} · Total Members: ${members.length} · Generated: ${nowStr}`, 40, 60);
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
+  const headers = [
+    'Member ID',
+    'Full Name',
+    'Mobile',
+    'Team Name',
+    'Upline',
+    'Branch',
+    'Rank',
+    'Personal BV',
+    'B1 Total BV',
+    'B2 Total BV',
+    ...(includePayouts ? ['Est. Payout'] : []),
+  ];
 
   autoTable(doc, {
     startY: 78,
-    head: [[
-      'Member ID',
-      'Full Name',
-      'Mobile',
-      'Team Name',
-      'Upline',
-      'Branch',
-      'Rank',
-      'Personal BV',
-      'B1 Total BV',
-      'B2 Total BV',
-      'Est. Payout',
-    ]],
+    head: [headers],
     body: members.map((m) => {
       const upline = m.uplineId ? memberMap.get(m.uplineId)?.memberCode ?? m.uplineId : 'Root';
       const payout = computePayoutPreview(m.branch1ActiveBv, m.branch2ActiveBv, settings.payoutRate);
@@ -66,7 +68,7 @@ export function exportMembersDirectoryPdf(
         formatNumber(m.personalBv),
         formatNumber(m.branch1TotalBv),
         formatNumber(m.branch2TotalBv),
-        `${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`,
+        ...(includePayouts ? [`${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`] : []),
       ];
     }),
     styles: { fontSize: 8, cellPadding: 5, textColor: [15, 23, 42] },
@@ -82,7 +84,8 @@ export function exportMemberProfilePdf(
   allMembers: Member[],
   memberPurchases: Purchase[],
   downline: Member[],
-  settings: BusinessSettings
+  settings: BusinessSettings,
+  includePayouts = true
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const upline = member.uplineId
@@ -111,29 +114,35 @@ export function exportMemberProfilePdf(
     78
   );
 
+  const metricRows = [
+    [
+      'Cumulative Total BV',
+      `${formatNumber(member.branch1TotalBv)} BV`,
+      `${formatNumber(member.branch2TotalBv)} BV`,
+      `Personal: ${formatNumber(member.personalBv)} BV`,
+    ],
+    [
+      'Active Volume',
+      `${formatNumber(member.branch1ActiveBv)} BV`,
+      `${formatNumber(member.branch2ActiveBv)} BV`,
+      `Matched: ${formatNumber(payout.matchedBv)} BV`,
+    ],
+    ...(includePayouts
+      ? [
+          [
+            'Next Cycle Carry-Forward',
+            `${formatNumber(payout.carryForwardBranch1)} BV`,
+            `${formatNumber(payout.carryForwardBranch2)} BV`,
+            `Est. 12.5% Payout: ${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`,
+          ],
+        ]
+      : []),
+  ];
+
   autoTable(doc, {
     startY: 96,
     head: [['Metric', 'Branch 1', 'Branch 2', 'Summary']],
-    body: [
-      [
-        'Cumulative Total BV',
-        `${formatNumber(member.branch1TotalBv)} BV`,
-        `${formatNumber(member.branch2TotalBv)} BV`,
-        `Personal: ${formatNumber(member.personalBv)} BV`,
-      ],
-      [
-        'Active Unsettled BV',
-        `${formatNumber(member.branch1ActiveBv)} BV`,
-        `${formatNumber(member.branch2ActiveBv)} BV`,
-        `Matched: ${formatNumber(payout.matchedBv)} BV`,
-      ],
-      [
-        'Next Cycle Carry-Forward',
-        `${formatNumber(payout.carryForwardBranch1)} BV`,
-        `${formatNumber(payout.carryForwardBranch2)} BV`,
-        `Est. 12.5% Payout: ${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`,
-      ],
-    ],
+    body: metricRows,
     styles: { fontSize: 9, cellPadding: 6 },
     headStyles: { fillColor: [15, 23, 42], textColor: 255 },
   });

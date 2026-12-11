@@ -10,6 +10,7 @@ interface MemberProfileDrawerProps {
   purchases: Purchase[];
   settings: BusinessSettings;
   canEdit: boolean;
+  showPayouts?: boolean;
   onClose: () => void;
   onSelectMember: (member: Member) => void;
   onEditMember: (member: Member) => void;
@@ -21,6 +22,7 @@ export function MemberProfileDrawer({
   purchases,
   settings,
   canEdit,
+  showPayouts = true,
   onClose,
   onSelectMember,
   onEditMember,
@@ -89,7 +91,14 @@ export function MemberProfileDrawer({
             <button
               type="button"
               onClick={() =>
-                exportMemberProfilePdf(member, allMembers, memberPurchases, downline, settings)
+                exportMemberProfilePdf(
+                  member,
+                  allMembers,
+                  memberPurchases,
+                  downline,
+                  settings,
+                  showPayouts
+                )
               }
               className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
@@ -147,7 +156,9 @@ export function MemberProfileDrawer({
           {/* Branch BV & Payout Metrics */}
           <div>
             <h3 className="text-sm font-semibold text-slate-900 mb-3">
-              Branch Business Volume &amp; 12.5% Payout Preview
+              {showPayouts
+                ? 'Branch Business Volume & 12.5% Payout Preview'
+                : 'Branch Business Volume'}
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
@@ -174,19 +185,33 @@ export function MemberProfileDrawer({
                   {member.personalBv.toLocaleString()}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  Paid: {settings.currencySymbol}{member.totalPaidIncome.toLocaleString()}
+                  {showPayouts
+                    ? `Paid: ${settings.currencySymbol}${member.totalPaidIncome.toLocaleString()}`
+                    : `${memberPurchases.filter((p) => p.status === 'confirmed').length} order(s)`}
                 </p>
               </div>
-              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                <p className="text-xs text-emerald-800">Pending 12.5% Payout</p>
-                <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
-                  {settings.currencySymbol}{payout.payoutAmount.toLocaleString()}
-                </p>
-                <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
-                  Carry: B1 {payout.carryForwardBranch1.toLocaleString()} / B2{' '}
-                  {payout.carryForwardBranch2.toLocaleString()}
-                </p>
-              </div>
+              {showPayouts ? (
+                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
+                  <p className="text-xs text-emerald-800">Pending 12.5% Payout</p>
+                  <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
+                    {settings.currencySymbol}{payout.payoutAmount.toLocaleString()}
+                  </p>
+                  <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
+                    Carry: B1 {payout.carryForwardBranch1.toLocaleString()} / B2{' '}
+                    {payout.carryForwardBranch2.toLocaleString()}
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
+                  <p className="text-xs text-emerald-800">Downline Team</p>
+                  <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
+                    {downline.length}
+                  </p>
+                  <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
+                    Placed under {member.memberCode}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

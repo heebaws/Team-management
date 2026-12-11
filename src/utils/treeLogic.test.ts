@@ -216,3 +216,22 @@ test('isMemberInLeaderScope confines leader authority strictly to self and downl
   assert.equal(isMemberInLeaderScope(members, 'hb-002', 'hb-003', true), false);
   assert.equal(isMemberInLeaderScope(members, 'hb-002', 'hb-001', true), false);
 });
+
+import { canViewWeeklyPayouts, getLeaderVolumeSummary } from './treeLogic';
+
+test('weekly payout visibility is restricted strictly to super admin role', () => {
+  assert.equal(canViewWeeklyPayouts('admin'), true);
+  assert.equal(canViewWeeklyPayouts('member'), false);
+  assert.equal(canViewWeeklyPayouts(undefined), false);
+
+  const leader = makeMember({
+    id: 'hb-002',
+    branch1ActiveBv: 12000,
+    branch2ActiveBv: 3600,
+  });
+  const summary = getLeaderVolumeSummary(leader, 7, 11);
+  assert.equal(summary.matchedActiveBv, 3600);
+  assert.equal(summary.downlineCount, 7);
+  assert.equal(summary.confirmedTeamOrders, 11);
+});
+

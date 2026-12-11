@@ -26,8 +26,8 @@ import type {
   RankRule,
 } from '../types/business';
 import {
-  computePayoutPreview,
   getDownlineMembers,
+  getLeaderVolumeSummary,
   getRankMetric,
 } from '../utils/treeLogic';
 import { exportMembersDirectoryPdf, exportPurchasesReportPdf } from '../utils/pdfExport';
@@ -148,6 +148,11 @@ export function MemberWorkspace({
     [products]
   );
 
+  const visibleNotices = useMemo(
+    () => notices.filter((n) => n.category !== 'Payout'),
+    [notices]
+  );
+
   // Purchase form state (for self or any downline member)
   const [purchaseMemberId, setPurchaseMemberId] = useState(
     () => currentMember?.id || ''
@@ -211,10 +216,10 @@ export function MemberWorkspace({
     );
   }
 
-  const payout = computePayoutPreview(
-    currentMember.branch1ActiveBv,
-    currentMember.branch2ActiveBv,
-    settings.payoutRate
+  const teamSummary = getLeaderVolumeSummary(
+    currentMember,
+    downline.length,
+    teamPurchases.filter((p) => p.status === 'confirmed').length
   );
 
   const nextRank = rankRules.find((r) => r.level > currentMember.rankLevel) ?? null;
@@ -605,45 +610,46 @@ export function MemberWorkspace({
                 <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900">
-                      Weekly Payout — BV Matching Calculation
+                      Branch Volume &amp; Team Summary
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Weekly payout equals 12.5% of the smaller branch BV; excess BV carries forward to next week.
+                      Live Branch 1 and Branch 2 volume and downline activity across your team.
                     </p>
                   </div>
                   <div className="grid sm:grid-cols-3 gap-6 py-4 border-y border-slate-200 sm:divide-x sm:divide-slate-200">
                     <div>
-                      <p className="text-xs text-emerald-800 font-medium">Estimated Payout</p>
+                      <p className="text-xs text-emerald-800 font-medium">Matched Active BV</p>
                       <p className="mt-1 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
-                        {settings.currencySymbol}
-                        {payout.payoutAmount.toLocaleString()}
+                        {teamSummary.matchedActiveBv.toLocaleString()} BV
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        12.5% × {payout.matchedBv.toLocaleString()} BV
+                        Smaller of Branch 1 &amp; 2
                       </p>
                     </div>
                     <div className="sm:pl-6">
-                      <p className="text-xs text-slate-500">Carry-Forward Branch 1</p>
+                      <p className="text-xs text-slate-500">Team Size Under You</p>
                       <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                        {payout.carryForwardBranch1.toLocaleString()} BV
+                        {teamSummary.downlineCount.toLocaleString()}
                       </p>
-                      <p className="text-xs text-slate-500 mt-0.5">Next cycle active</p>
+                      <p className="text-xs text-slate-500 mt-0.5">Direct &amp; downline members</p>
                     </div>
                     <div className="sm:pl-6">
-                      <p className="text-xs text-slate-500">Carry-Forward Branch 2</p>
+                      <p className="text-xs text-slate-500">Confirmed Team Orders</p>
                       <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                        {payout.carryForwardBranch2.toLocaleString()} BV
+                        {teamSummary.confirmedTeamOrders.toLocaleString()}
                       </p>
-                      <p className="text-xs text-slate-500 mt-0.5">Next cycle active</p>
+                      <p className="text-xs text-slate-500 mt-0.5">Personal + downline</p>
                     </div>
                   </div>
                   <p className="text-xs text-slate-600">
-                    Total Earned Across Settled Cycles:{' '}
-                    <strong className="font-mono text-slate-900 tabular-nums">
-                      {settings.currencySymbol}
-                      {currentMember.totalPaidIncome.toLocaleString()}
+                    Current Rank Level:{' '}
+                    <strong className="text-slate-900">
+                      {currentMember.rankName} (Level {currentMember.rankLevel})
                     </strong>{' '}
-                    · Team Size Under You: <strong className="tabular-nums">{downline.length}</strong>
+                    · Qualifying Metric:{' '}
+                    <strong className="font-mono text-slate-900 tabular-nums">
+                      {currentMetric.toLocaleString('en-IN')} GBV
+                    </strong>
                   </p>
                 </section>
 
@@ -660,17 +666,17 @@ export function MemberWorkspace({
                       View All
                     </button>
                   </div>
-                  {notices[0] ? (
+                  {visibleNotices[0] ? (
                     <div className="space-y-2">
                       <p className="text-xs text-emerald-700 font-medium">
-                        {notices[0].category} ·{' '}
-                        {new Date(notices[0].createdAt).toLocaleDateString()}
+                        {visibleNotices[0].category} ·{' '}
+                        {new Date(visibleNotices[0].createdAt).toLocaleDateString()}
                       </p>
                       <h3 className="text-sm font-semibold text-slate-900">
-                        {notices[0].title}
+                        {visibleNotices[0].title}
                       </h3>
                       <p className="text-xs text-slate-600 leading-relaxed line-clamp-4">
-                        {notices[0].body}
+                        {visibleNotices[0].body}
                       </p>
                     </div>
                   ) : (
@@ -907,7 +913,8 @@ export function MemberWorkspace({
                       exportMembersDirectoryPdf(
                         teamScopeMembers,
                         `Team Under ${currentMember.memberCode}`,
-                        settings
+                        settings,
+                        false
                       )
                     }
                     className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
@@ -1150,7 +1157,7 @@ export function MemberWorkspace({
           {/* NOTICE BOARD */}
           {tab === 'notices' && (
             <NoticeBoardView
-              notices={notices}
+              notices={visibleNotices}
               isAdmin={false}
               onSaveNotice={async () => ({ ok: false })}
               onDeleteNotice={async () => undefined}
@@ -1165,6 +1172,7 @@ export function MemberWorkspace({
         purchases={purchases}
         settings={settings}
         canEdit={Boolean(profileMember && profileMember.id !== currentMember.id)}
+        showPayouts={false}
         onClose={() => setProfileMember(null)}
         onSelectMember={(m) => setProfileMember(m)}
         onEditMember={(m) => {

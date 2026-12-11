@@ -2128,6 +2128,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         purchases={purchases}
         settings={settings}
         canEdit={true}
+        showPayouts={true}
         onClose={() => setProfileMemberId(null)}
         onSelectMember={(m) => setProfileMemberId(m.id)}
         onEditMember={(m) => {

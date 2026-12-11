@@ -110,7 +110,7 @@ export function PortalLogin({
             Team Business Manager for Heebaws
           </h1>
           <p className="text-base text-slate-600 leading-relaxed max-w-xl">
-            Track Branch 1 and Branch 2 business volume in real time, settle 12.5% weekly matched payouts with automatic carry-forward, and look up any member across your network by name, ID, mobile, or rank.
+            Track Branch 1 and Branch 2 business volume in real time, manage your downline tree and purchases, and look up any member across your network by name, ID, mobile, or rank.
           </p>
 
           <div className="pt-4 border-t border-slate-200 grid sm:grid-cols-3 gap-6">
@@ -121,9 +121,9 @@ export function PortalLogin({
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Weekly Payout</p>
-              <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                12.5% + Carry-Forward
+              <p className="text-xs text-slate-500">Two-Branch Tree</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                Live Branch 1 &amp; 2 Volume
               </p>
             </div>
             <div>
