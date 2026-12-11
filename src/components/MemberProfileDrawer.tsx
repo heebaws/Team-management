@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileDown, Pencil, X } from 'lucide-react';
+import { FileDown, Pencil, ShoppingBag, TrendingUp, Users, X } from 'lucide-react';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
 import { computePayoutPreview, getDownlineMembers } from '../utils/treeLogic';
 import { exportMemberProfilePdf } from '../utils/pdfExport';
@@ -14,6 +14,7 @@ interface MemberProfileDrawerProps {
   onClose: () => void;
   onSelectMember: (member: Member) => void;
   onEditMember: (member: Member) => void;
+  onAddProduct?: (member: Member) => void;
 }
 
 export function MemberProfileDrawer({
@@ -26,6 +27,7 @@ export function MemberProfileDrawer({
   onClose,
   onSelectMember,
   onEditMember,
+  onAddProduct,
 }: MemberProfileDrawerProps) {
   const [teamBranchFilter, setTeamBranchFilter] = useState<'all' | '1' | '2'>('all');
 
@@ -77,17 +79,27 @@ export function MemberProfileDrawer({
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
     >
       <div className="w-full max-w-2xl bg-white h-full overflow-y-auto border-l border-slate-200 flex flex-col">
-        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-start justify-between gap-4">
-          <div>
+        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 sm:px-6 py-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <p className="text-xs font-mono text-emerald-700 tabular-nums">
               {member.memberCode} · {member.teamName}
             </p>
-            <h2 className="text-xl font-bold text-slate-900 mt-0.5">{member.name}</h2>
+            <h2 className="text-xl font-bold text-slate-900 mt-0.5 truncate">{member.name}</h2>
             <p className="text-xs text-slate-500 mt-1">
               Mobile {member.mobile} · {member.rankName} (Level {member.rankLevel})
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onAddProduct && (
+              <button
+                type="button"
+                onClick={() => onAddProduct(member)}
+                className="px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Add Product
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -109,7 +121,7 @@ export function MemberProfileDrawer({
               <button
                 type="button"
                 onClick={() => onEditMember(member)}
-                className="px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 Edit
@@ -126,7 +138,7 @@ export function MemberProfileDrawer({
           </div>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="p-5 sm:p-6 space-y-6">
           {/* Upline & Remarks */}
           <div className="grid sm:grid-cols-2 gap-4 pb-5 border-b border-slate-200">
             <div>
@@ -155,7 +167,8 @@ export function MemberProfileDrawer({
 
           {/* Branch BV & Payout Metrics */}
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 mb-3">
+            <h3 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-emerald-700" />
               {showPayouts
                 ? 'Branch Business Volume & 12.5% Payout Preview'
                 : 'Branch Business Volume'}
@@ -217,9 +230,21 @@ export function MemberProfileDrawer({
 
           {/* Purchases */}
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 mb-3">
-              Purchases ({memberPurchases.length})
-            </h3>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-emerald-700" />
+                Purchases ({memberPurchases.length})
+              </h3>
+              {onAddProduct && (
+                <button
+                  type="button"
+                  onClick={() => onAddProduct(member)}
+                  className="text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  + Add Purchase
+                </button>
+              )}
+            </div>
             {memberPurchases.length === 0 ? (
               <p className="text-sm text-slate-500 py-4 border border-slate-200 rounded-lg px-4">
                 No purchases logged by this member yet.
@@ -272,7 +297,8 @@ export function MemberProfileDrawer({
           {/* Downline Team */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-emerald-700" />
                 Team Under {member.memberCode} ({filteredDownline.length})
               </h3>
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">

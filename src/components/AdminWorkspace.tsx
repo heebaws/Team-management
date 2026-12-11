@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowDownRight,
   Award,
   Bell,
   CheckCircle2,
@@ -18,7 +20,9 @@ import {
   ShoppingBag,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -45,7 +49,9 @@ import {
 import { BinaryTreeView } from './BinaryTreeView';
 import { MemberFormModal } from './MemberFormModal';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
+import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
+import { getProductCategoryIcon, QuickPurchaseModal } from './QuickPurchaseModal';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
 type AdminTab = 'overview' | 'mainid' | 'tree' | 'members' | 'purchases' | 'catalog' | 'notices';
@@ -216,10 +222,6 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   // Quick Admin Purchase Entry modal
   const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
   const [qpMemberId, setQpMemberId] = useState('');
-  const [qpProductId, setQpProductId] = useState('');
-  const [qpQty, setQpQty] = useState(1);
-  const [qpNotes, setQpNotes] = useState('');
-  const [qpError, setQpError] = useState<string | null>(null);
 
   // Product Form state
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -406,22 +408,9 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     setEditingPurchase(null);
   };
 
-  const handleQuickPurchaseSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setQpError(null);
-    const res = await onAdminLogPurchase({
-      memberId: qpMemberId || rootMember?.id || '',
-      productId: qpProductId || products[0]?.id || '',
-      quantity: qpQty,
-      notes: qpNotes,
-    });
-    if (!res.ok) {
-      setQpError(res.error || 'Could not record purchase.');
-    } else {
-      setQuickPurchaseOpen(false);
-      setQpNotes('');
-      setQpQty(1);
-    }
+  const openQuickPurchase = (memberId?: string) => {
+    setQpMemberId(memberId || rootMember?.id || members[0]?.id || '');
+    setQuickPurchaseOpen(true);
   };
 
   const handleProductFormSubmit = async (e: React.FormEvent) => {
@@ -515,10 +504,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       {/* Desktop Sidebar */}
       <aside
         data-app-sidebar="true"
-        className="hidden lg:flex w-64 shrink-0 bg-slate-900 text-slate-100 flex-col justify-between border-r border-slate-800"
+        className="hidden lg:flex lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto w-64 shrink-0 bg-slate-900 text-slate-100 flex-col justify-between border-r border-slate-800"
       >
         <div>
-          <div className="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
+          <div className="px-6 py-4 border-b border-slate-800 flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-sm">
               H
             </div>
@@ -530,13 +519,13 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           </div>
 
-          <nav className="p-4 space-y-1" aria-label="Admin navigation">
+          <nav className="p-3 space-y-1" aria-label="Admin navigation">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`w-full px-3.5 py-2.5 text-sm font-medium rounded-lg flex items-center gap-3 transition-colors whitespace-nowrap ${
+                className={`w-full px-3.5 py-2 text-sm font-medium rounded-lg flex items-center gap-3 transition-colors whitespace-nowrap ${
                   tab === item.id
                     ? 'bg-emerald-700 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -549,8 +538,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           </nav>
         </div>
 
-        <div className="p-4 border-t border-slate-800 space-y-3">
-          <div className="px-2">
+        <div className="p-3.5 border-t border-slate-800 space-y-1.5">
+          <div className="px-2 pb-1">
             <p className="text-xs font-medium text-white truncate">
               {session.displayName}
             </p>
@@ -562,7 +551,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             <button
               type="button"
               onClick={onResetDemo}
-              className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg text-left transition-colors"
+              className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg text-left transition-colors"
             >
               Reset Starter Data
             </button>
@@ -570,7 +559,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           <button
             type="button"
             onClick={onOpenThemeEditor}
-            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+            className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
           >
             <Palette className="w-3.5 h-3.5" />
             Theme
@@ -582,7 +571,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               setAdminPassMsg(null);
               setAdminPassModalOpen(true);
             }}
-            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+            className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
           >
             <KeyRound className="w-3.5 h-3.5" />
             Change Password
@@ -590,7 +579,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           <button
             type="button"
             onClick={onLogout}
-            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+            className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
@@ -681,19 +670,19 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="bg-white border-b border-slate-200 px-3.5 sm:px-6 py-3.5 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200"
+              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200 shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0">
               <p className="text-xs text-slate-500 truncate">
-                Admin Portal / {activeNavLabel}
+                Admin / {activeNavLabel}
               </p>
               <h1 className="text-base font-semibold text-slate-900 truncate">
                 {activeNavLabel}
@@ -701,39 +690,37 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onOpenThemeEditor}
               aria-label="Customize app theme"
-              className="p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+              className="hidden sm:inline-flex p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
             >
               <Palette className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => {
-                setQpMemberId(rootMember?.id || members[0]?.id || '');
-                setQpProductId(products[0]?.id || '');
-                setQpError(null);
-                setQuickPurchaseOpen(true);
-              }}
-              className="hidden sm:inline-flex px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+              onClick={() => openQuickPurchase()}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
-              Record Purchase
+              <ShoppingBag className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="sm:hidden">Product</span>
+              <span className="hidden sm:inline">Record Purchase</span>
             </button>
             <button
               type="button"
               onClick={() => openAddMemberModal()}
-              className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add Member
+              <span className="sm:hidden">Member</span>
+              <span className="hidden sm:inline">Add Member</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-6 max-w-7xl w-full mx-auto space-y-6">
           {session.mode === 'cloud' && cloudEmpty && (
             <div className="bg-white border border-emerald-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
@@ -761,7 +748,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               {/* 4-column KPI strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Main ID Self-Purchases</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Main ID Self-Purchases</p>
+                    <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {(rootMember?.personalBv ?? 0).toLocaleString()} BV
                   </p>
@@ -771,7 +761,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Branch 1 Weekly BV</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 1 Weekly BV</p>
+                    <ArrowDownLeft className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {(rootMember?.branch1ActiveBv ?? 0).toLocaleString()} BV
                   </p>
@@ -781,7 +774,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Branch 2 Weekly BV</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 2 Weekly BV</p>
+                    <ArrowDownRight className="w-4 h-4 text-indigo-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {(rootMember?.branch2ActiveBv ?? 0).toLocaleString()} BV
                   </p>
@@ -791,9 +787,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </div>
 
                 <div className="bg-white border border-emerald-200 rounded-xl p-5">
-                  <p className="text-xs text-emerald-800">
-                    Weekly BV Payout ({(settings.payoutRate * 100).toFixed(1)}%)
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-emerald-800">
+                      Weekly BV Payout ({(settings.payoutRate * 100).toFixed(1)}%)
+                    </p>
+                    <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
                     {settings.currencySymbol}
                     {rootPayout.payoutAmount.toLocaleString()}
@@ -804,6 +803,62 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     {rootPayout.carryForwardBranch2.toLocaleString()}
                   </p>
                 </div>
+              </div>
+
+              {/* 1-Click Quick Actions Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => openQuickPurchase()}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <ShoppingBag className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add Product</p>
+                    <p className="text-[11px] text-slate-500 truncate">Credit &amp; roll up BV</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddMemberModal()}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add Member</p>
+                    <p className="text-[11px] text-slate-500 truncate">Place on B1 or B2</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('tree')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <GitBranch className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Member Tree</p>
+                    <p className="text-[11px] text-slate-500 truncate">{members.length} members</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('catalog')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Products &amp; Ranks</p>
+                    <p className="text-[11px] text-slate-500 truncate">{products.length} items · {rankRules.length} ranks</p>
+                  </div>
+                </button>
               </div>
 
               {/* Weekly Settlement & Carry-Forward */}
@@ -1179,6 +1234,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               initialRootId={rootMember?.id || members[0]?.id || ''}
               onSelectProfile={(m) => setProfileMemberId(m.id)}
               onAddUnderMember={(uplineId, branch) => openAddMemberModal(uplineId, branch)}
+              onAddProductForMember={(m) => openQuickPurchase(m.id)}
             />
           )}
 
@@ -1386,6 +1442,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   onAddUnderMember={(uplineId, branch) =>
                     openAddMemberModal(uplineId, branch)
                   }
+                  onAddProductForMember={(m) => openQuickPurchase(m.id)}
                 />
               ) : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1469,20 +1526,31 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                   {m.personalBv.toLocaleString()}
                                 </td>
                                 <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={() => setProfileMemberId(m.id)}
-                                    className="text-emerald-700 hover:underline font-medium mr-3"
-                                  >
-                                    Profile
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditMemberModal(m)}
-                                    className="text-slate-600 hover:text-slate-900 font-medium"
-                                  >
-                                    Edit
-                                  </button>
+                                  <div className="inline-flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => openQuickPurchase(m.id)}
+                                      aria-label={`Add product for ${m.name}`}
+                                      className="px-2 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
+                                    >
+                                      <ShoppingBag className="w-3 h-3" />
+                                      Product
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setProfileMemberId(m.id)}
+                                      className="text-emerald-700 hover:underline font-medium"
+                                    >
+                                      Profile
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditMemberModal(m)}
+                                      className="text-slate-600 hover:text-slate-900 font-medium"
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1797,9 +1865,16 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                         <tr key={p.id} className="hover:bg-slate-50">
                           <td className="py-2.5 px-3 font-mono text-slate-700">{p.sku}</td>
                           <td className="py-2.5 px-3">
-                            <span className="font-medium text-slate-900">{p.name}</span>
-                            <div className="text-slate-500">
-                              {p.category} · {p.active ? 'Active' : 'Hidden'}
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                                {getProductCategoryIcon(p.category, 'w-3.5 h-3.5')}
+                              </div>
+                              <div>
+                                <span className="font-medium text-slate-900">{p.name}</span>
+                                <div className="text-slate-500">
+                                  {p.category} · {p.active ? 'Active' : 'Hidden'}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
@@ -2135,6 +2210,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           setProfileMemberId(null);
           openEditMemberModal(m);
         }}
+        onAddProduct={(m) => {
+          setProfileMemberId(null);
+          openQuickPurchase(m.id);
+        }}
       />
 
       {/* Add / Edit Member Modal */}
@@ -2254,111 +2333,59 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       )}
 
       {/* Quick Record Purchase Modal (Admin) */}
-      {quickPurchaseOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Record Member Purchase"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-900">
-                Record Member Purchase
-              </h3>
-              <button
-                type="button"
-                onClick={() => setQuickPurchaseOpen(false)}
-                aria-label="Close record purchase modal"
-                className="p-1.5 text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleQuickPurchaseSubmit} className="p-6 space-y-4">
-              {qpError && <p className="text-xs text-red-600">{qpError}</p>}
-              <div>
-                <label htmlFor="qp-member" className="block text-xs font-medium text-slate-700 mb-1">
-                  Member
-                </label>
-                <select
-                  id="qp-member"
-                  value={qpMemberId}
-                  onChange={(e) => setQpMemberId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.memberCode} — {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="qp-product" className="block text-xs font-medium text-slate-700 mb-1">
-                  Product (Auto-BV)
-                </label>
-                <select
-                  id="qp-product"
-                  value={qpProductId}
-                  onChange={(e) => setQpProductId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {products
-                    .filter((p) => p.active)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} — {p.bv} BV ({settings.currencySymbol}
-                        {p.price})
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="qp-qty" className="block text-xs font-medium text-slate-700 mb-1">
-                  Quantity
-                </label>
-                <input
-                  id="qp-qty"
-                  type="number"
-                  min={1}
-                  value={qpQty}
-                  onChange={(e) => setQpQty(Math.max(1, Number(e.target.value)))}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label htmlFor="qp-notes" className="block text-xs font-medium text-slate-700 mb-1">
-                  Notes
-                </label>
-                <input
-                  id="qp-notes"
-                  type="text"
-                  value={qpNotes}
-                  onChange={(e) => setQpNotes(e.target.value)}
-                  placeholder="Optional invoice or order note"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setQuickPurchaseOpen(false)}
-                  className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-                >
-                  Confirm Purchase
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <QuickPurchaseModal
+        open={quickPurchaseOpen}
+        members={members}
+        initialMemberId={qpMemberId || rootMember?.id || members[0]?.id || ''}
+        selfMemberId={rootMember?.id ?? null}
+        products={products}
+        settings={settings}
+        title="Record Product Purchase"
+        onClose={() => setQuickPurchaseOpen(false)}
+        onSubmit={onAdminLogPurchase}
+      />
+
+      {/* Mobile Bottom Navigation */}
+      <MobileBottomNav
+        items={[
+          {
+            id: 'overview',
+            label: 'Payouts',
+            icon: <LayoutDashboard className="w-4 h-4" />,
+            active: tab === 'overview',
+            onClick: () => setTab('overview'),
+          },
+          {
+            id: 'tree',
+            label: 'Tree',
+            icon: <GitBranch className="w-4 h-4" />,
+            active: tab === 'tree',
+            onClick: () => setTab('tree'),
+          },
+          {
+            id: 'add-product',
+            label: 'Product',
+            icon: <ShoppingBag className="w-4 h-4" />,
+            active: quickPurchaseOpen,
+            primary: true,
+            onClick: () => openQuickPurchase(),
+          },
+          {
+            id: 'members',
+            label: 'Members',
+            icon: <Users className="w-4 h-4" />,
+            active: tab === 'members',
+            onClick: () => setTab('members'),
+          },
+          {
+            id: 'more',
+            label: 'More',
+            icon: <Menu className="w-4 h-4" />,
+            active: mobileMenuOpen || tab === 'mainid' || tab === 'purchases' || tab === 'catalog' || tab === 'notices',
+            onClick: () => setMobileMenuOpen(true),
+          },
+        ]}
+      />
 
       {/* Change Admin Password Modal */}
       {adminPassModalOpen && (

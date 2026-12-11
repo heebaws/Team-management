@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  Award,
   Bell,
-  CheckCircle2,
   FileDown,
+  GitBranch,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -12,6 +15,8 @@ import {
   Receipt,
   Search,
   ShoppingBag,
+  UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -34,7 +39,9 @@ import { exportMembersDirectoryPdf, exportPurchasesReportPdf } from '../utils/pd
 import { BinaryTreeView } from './BinaryTreeView';
 import { MemberFormModal } from './MemberFormModal';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
+import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
+import { PurchaseBuilderForm, QuickPurchaseModal } from './QuickPurchaseModal';
 
 type MemberTab = 'overview' | 'purchase' | 'team' | 'history' | 'notices';
 
@@ -153,18 +160,12 @@ export function MemberWorkspace({
     [notices]
   );
 
-  // Purchase form state (for self or any downline member)
+  // Purchase target state (for inline tab & 1-click quick modal)
   const [purchaseMemberId, setPurchaseMemberId] = useState(
     () => currentMember?.id || ''
   );
-  const [selectedProductId, setSelectedProductId] = useState(
-    () => activeProducts[0]?.id || ''
-  );
-  const [quantity, setQuantity] = useState(1);
-  const [orderNotes, setOrderNotes] = useState('');
-  const [purchaseBusy, setPurchaseBusy] = useState(false);
-  const [purchaseSuccess, setPurchaseSuccess] = useState<string | null>(null);
-  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
+  const [qpMemberId, setQpMemberId] = useState('');
 
   // Team search, view mode, profile drawer, add/edit modal
   const [teamSearch, setTeamSearch] = useState('');
@@ -224,13 +225,12 @@ export function MemberWorkspace({
 
   const nextRank = rankRules.find((r) => r.level > currentMember.rankLevel) ?? null;
   const currentMetric = getRankMetric(currentMember, settings.rankBasis);
+  const rankProgressPct = nextRank
+    ? Math.min(100, Math.round((currentMetric / Math.max(1, nextRank.minBv)) * 100))
+    : 100;
 
   const selectedPurchaseMember =
     teamScopeMembers.find((m) => m.id === purchaseMemberId) ?? currentMember;
-  const selectedProduct =
-    activeProducts.find((p) => p.id === selectedProductId) ?? activeProducts[0];
-  const calculatedBv = selectedProduct ? selectedProduct.bv * quantity : 0;
-  const calculatedPrice = selectedProduct ? selectedProduct.price * quantity : 0;
 
   const filteredDownline = downline.filter((m) => {
     const q = teamSearch.trim().toLowerCase();
@@ -286,32 +286,9 @@ export function MemberWorkspace({
     }
   };
 
-  const handlePurchaseSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProduct) return;
-    setPurchaseError(null);
-    setPurchaseSuccess(null);
-    setPurchaseBusy(true);
-    try {
-      const target = selectedPurchaseMember;
-      const res = await onLogPurchase({
-        memberId: target.id,
-        productId: selectedProduct.id,
-        quantity,
-        notes: orderNotes,
-      });
-      if (!res.ok) {
-        setPurchaseError(res.error || 'Could not record purchase.');
-      } else {
-        setPurchaseSuccess(
-          `Confirmed ${quantity} × ${selectedProduct.name} for ${target.name} (${target.memberCode}) — +${calculatedBv.toLocaleString()} BV credited up the team tree.`
-        );
-        setQuantity(1);
-        setOrderNotes('');
-      }
-    } finally {
-      setPurchaseBusy(false);
-    }
+  const openLeaderQuickPurchase = (memberId?: string) => {
+    setQpMemberId(memberId || currentMember.id);
+    setQuickPurchaseOpen(true);
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -512,19 +489,19 @@ export function MemberWorkspace({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="bg-white border-b border-slate-200 px-3.5 sm:px-6 py-3.5 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200"
+              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200 shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0">
               <p className="text-xs text-slate-500 truncate">
-                Leader Portal · {currentMember.memberCode} / {activeNavLabel}
+                {currentMember.memberCode} / {activeNavLabel}
               </p>
               <h1 className="text-base font-semibold text-slate-900 truncate">
                 {activeNavLabel}
@@ -532,39 +509,46 @@ export function MemberWorkspace({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onOpenThemeEditor}
               aria-label="Customize app theme"
-              className="p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+              className="hidden sm:inline-flex p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
             >
               <Palette className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => openAddDownlineModal(currentMember.id, 1)}
-              className="hidden sm:inline-flex px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
             >
-              Add Team Member
+              <UserPlus className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="sm:hidden">Member</span>
+              <span className="hidden sm:inline">Add Team Member</span>
             </button>
             <button
               type="button"
-              onClick={() => setTab('purchase')}
-              className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+              onClick={() => openLeaderQuickPurchase(currentMember.id)}
+              className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
             >
-              Log Purchase
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Product</span>
+              <span className="hidden sm:inline">Log Purchase</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-6 max-w-7xl w-full mx-auto space-y-6">
           {/* OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Current Rank</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Current Rank</p>
+                    <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-lg font-bold text-slate-900">
                     {currentMember.rankName}
                   </p>
@@ -576,7 +560,10 @@ export function MemberWorkspace({
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Personal BV</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Personal BV</p>
+                    <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {currentMember.personalBv.toLocaleString()} BV
                   </p>
@@ -586,7 +573,10 @@ export function MemberWorkspace({
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Branch 1 Active BV</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 1 Active BV</p>
+                    <ArrowDownLeft className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {currentMember.branch1ActiveBv.toLocaleString()} BV
                   </p>
@@ -596,7 +586,10 @@ export function MemberWorkspace({
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <p className="text-xs text-slate-500">Branch 2 Active BV</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 2 Active BV</p>
+                    <ArrowDownRight className="w-4 h-4 text-indigo-700 shrink-0" />
+                  </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {currentMember.branch2ActiveBv.toLocaleString()} BV
                   </p>
@@ -604,6 +597,62 @@ export function MemberWorkspace({
                     Lifetime: {currentMember.branch2TotalBv.toLocaleString()} BV
                   </p>
                 </div>
+              </div>
+
+              {/* 1-Click Quick Actions Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => openLeaderQuickPurchase(currentMember.id)}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <ShoppingBag className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add Product</p>
+                    <p className="text-[11px] text-slate-500 truncate">Self or team BV</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddDownlineModal(currentMember.id, 1)}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add Member</p>
+                    <p className="text-[11px] text-slate-500 truncate">Place B1 or B2</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('team')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <GitBranch className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Team &amp; Tree</p>
+                    <p className="text-[11px] text-slate-500 truncate">{downline.length} downline</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('history')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <Receipt className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Team Orders</p>
+                    <p className="text-[11px] text-slate-500 truncate">{teamPurchases.length} orders</p>
+                  </div>
+                </button>
               </div>
 
               <div className="grid lg:grid-cols-12 gap-6">
@@ -641,16 +690,30 @@ export function MemberWorkspace({
                       <p className="text-xs text-slate-500 mt-0.5">Personal + downline</p>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-600">
-                    Current Rank Level:{' '}
-                    <strong className="text-slate-900">
-                      {currentMember.rankName} (Level {currentMember.rankLevel})
-                    </strong>{' '}
-                    · Qualifying Metric:{' '}
-                    <strong className="font-mono text-slate-900 tabular-nums">
-                      {currentMetric.toLocaleString('en-IN')} GBV
-                    </strong>
-                  </p>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600">
+                        Rank:{' '}
+                        <strong className="text-slate-900">
+                          {currentMember.rankName} (Level {currentMember.rankLevel})
+                        </strong>
+                      </span>
+                      <span className="font-mono text-slate-700 tabular-nums">
+                        {nextRank
+                          ? `${currentMetric.toLocaleString('en-IN')} / ${nextRank.minBv.toLocaleString('en-IN')} GBV for ${nextRank.name}`
+                          : `${currentMetric.toLocaleString('en-IN')} GBV · Top Rank`}
+                      </span>
+                    </div>
+                    <div
+                      className="w-full h-2 bg-slate-100 rounded-full overflow-hidden"
+                      aria-label={`Rank progress ${rankProgressPct}%`}
+                    >
+                      <div
+                        className="h-full bg-emerald-600 rounded-full transition-all"
+                        style={{ width: `${rankProgressPct}%` }}
+                      />
+                    </div>
+                  </div>
                 </section>
 
                 <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-3">
@@ -689,180 +752,26 @@ export function MemberWorkspace({
 
           {/* LOG PURCHASE (SELF OR ANY TEAM MEMBER UNDER LEADER) */}
           {tab === 'purchase' && (
-            <div className="grid lg:grid-cols-12 gap-6">
-              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Log Product Purchase
-                  </h2>
-                  <p className="text-sm text-slate-600 mt-0.5">
-                    Add a purchase for yourself or any member under your team. BV calculates automatically and rolls up through every upline branch.
-                  </p>
-                </div>
-
-                {purchaseSuccess && (
-                  <div
-                    role="status"
-                    className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-900 flex items-start gap-2.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                    <span>{purchaseSuccess}</span>
-                  </div>
-                )}
-
-                {purchaseError && (
-                  <div
-                    role="alert"
-                    className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"
-                  >
-                    {purchaseError}
-                  </div>
-                )}
-
-                <form onSubmit={handlePurchaseSubmit} className="space-y-4">
-                  <div>
-                    <label
-                      htmlFor="member-purchase-target"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Purchase For Member
-                    </label>
-                    <select
-                      id="member-purchase-target"
-                      value={selectedPurchaseMember.id}
-                      onChange={(e) => setPurchaseMemberId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
-                      required
-                    >
-                      {teamScopeMembers.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.memberCode} — {m.name}
-                          {m.id === currentMember.id ? ' (Self)' : ` · B${m.uplineBranch}`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="member-purchase-product"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Select Product
-                    </label>
-                    <select
-                      id="member-purchase-product"
-                      value={selectedProduct?.id || ''}
-                      onChange={(e) => setSelectedProductId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
-                      required
-                    >
-                      {activeProducts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.sku}) — {p.bv} BV · {settings.currencySymbol}
-                          {p.price.toLocaleString()}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        htmlFor="member-purchase-qty"
-                        className="block text-xs font-medium text-slate-700 mb-1.5"
-                      >
-                        Quantity
-                      </label>
-                      <input
-                        id="member-purchase-qty"
-                        type="number"
-                        min={1}
-                        max={500}
-                        value={quantity}
-                        onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                        className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="member-purchase-notes"
-                        className="block text-xs font-medium text-slate-700 mb-1.5"
-                      >
-                        Order Reference / Notes
-                      </label>
-                      <input
-                        id="member-purchase-notes"
-                        type="text"
-                        value={orderNotes}
-                        onChange={(e) => setOrderNotes(e.target.value)}
-                        placeholder="Optional invoice reference"
-                        className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-xs text-slate-500">Auto-Calculated BV</p>
-                      <p className="text-xl font-mono font-bold text-emerald-700 tabular-nums mt-0.5">
-                        +{calculatedBv.toLocaleString()} BV
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Total Amount</p>
-                      <p className="text-xl font-mono font-bold text-slate-900 tabular-nums mt-0.5">
-                        {settings.currencySymbol}
-                        {calculatedPrice.toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={purchaseBusy || !selectedProduct}
-                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors"
-                  >
-                    {purchaseBusy ? 'Recording Purchase...' : 'Submit Purchase & Credit BV'}
-                  </button>
-                </form>
-              </section>
-
-              <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Active Product Catalog
-                </h3>
-                <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                  {activeProducts.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedProductId(p.id)}
-                      className={`w-full p-3 text-left text-xs flex items-center justify-between gap-3 transition-colors ${
-                        selectedProduct?.id === p.id
-                          ? 'bg-emerald-50/70'
-                          : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-900">{p.name}</p>
-                        <p className="text-slate-500 mt-0.5">
-                          {p.sku} · {p.category}
-                        </p>
-                      </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <p className="font-semibold text-emerald-700">{p.bv} BV</p>
-                        <p className="text-slate-500">
-                          {settings.currencySymbol}
-                          {p.price.toLocaleString()}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            </div>
+            <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 max-w-3xl space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Add Product Purchase
+                </h2>
+                <p className="text-sm text-slate-600 mt-0.5">
+                  Pick a member in your team and choose a product below. BV calculates automatically and rolls up through every upline branch.
+                </p>
+              </div>
+              <PurchaseBuilderForm
+                members={teamScopeMembers}
+                products={products}
+                settings={settings}
+                selectedMemberId={selectedPurchaseMember.id}
+                onChangeMemberId={setPurchaseMemberId}
+                selfMemberId={currentMember.id}
+                onSubmit={onLogPurchase}
+                submitLabel="Submit Purchase & Credit BV"
+              />
+            </section>
           )}
 
           {/* MY TEAM & TREE (FULL LEADER AUTHORITY OVER DOWNLINE) */}
@@ -940,6 +849,7 @@ export function MemberWorkspace({
                   initialRootId={currentMember.id}
                   onSelectProfile={(m) => setProfileMember(m)}
                   onAddUnderMember={(uplineId, branch) => openAddDownlineModal(uplineId, branch)}
+                  onAddProductForMember={(m) => openLeaderQuickPurchase(m.id)}
                 />
               ) : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -990,20 +900,31 @@ export function MemberWorkspace({
                                 {m.personalBv.toLocaleString()}
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => setProfileMember(m)}
-                                  className="text-emerald-700 hover:underline font-medium mr-3"
-                                >
-                                  Profile
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditDownlineModal(m)}
-                                  className="text-slate-600 hover:text-slate-900 font-medium"
-                                >
-                                  Edit
-                                </button>
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openLeaderQuickPurchase(m.id)}
+                                    aria-label={`Add product for ${m.name}`}
+                                    className="px-2 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
+                                  >
+                                    <ShoppingBag className="w-3 h-3" />
+                                    Product
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setProfileMember(m)}
+                                    className="text-emerald-700 hover:underline font-medium"
+                                  >
+                                    Profile
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditDownlineModal(m)}
+                                    className="text-slate-600 hover:text-slate-900 font-medium"
+                                  >
+                                    Edit
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -1179,6 +1100,63 @@ export function MemberWorkspace({
           setProfileMember(null);
           openEditDownlineModal(m);
         }}
+        onAddProduct={(m) => {
+          setProfileMember(null);
+          openLeaderQuickPurchase(m.id);
+        }}
+      />
+
+      <QuickPurchaseModal
+        open={quickPurchaseOpen}
+        members={teamScopeMembers}
+        initialMemberId={qpMemberId || currentMember.id}
+        selfMemberId={currentMember.id}
+        products={products}
+        settings={settings}
+        title="Add Product for Self or Team"
+        onClose={() => setQuickPurchaseOpen(false)}
+        onSubmit={onLogPurchase}
+      />
+
+      <MobileBottomNav
+        items={[
+          {
+            id: 'overview',
+            label: 'Home',
+            icon: <LayoutDashboard className="w-4 h-4" />,
+            active: tab === 'overview',
+            onClick: () => setTab('overview'),
+          },
+          {
+            id: 'team',
+            label: 'Tree',
+            icon: <GitBranch className="w-4 h-4" />,
+            active: tab === 'team',
+            onClick: () => setTab('team'),
+          },
+          {
+            id: 'add-product',
+            label: 'Product',
+            icon: <ShoppingBag className="w-4 h-4" />,
+            active: quickPurchaseOpen || tab === 'purchase',
+            primary: true,
+            onClick: () => openLeaderQuickPurchase(currentMember.id),
+          },
+          {
+            id: 'history',
+            label: 'Orders',
+            icon: <Receipt className="w-4 h-4" />,
+            active: tab === 'history',
+            onClick: () => setTab('history'),
+          },
+          {
+            id: 'more',
+            label: 'More',
+            icon: <Menu className="w-4 h-4" />,
+            active: mobileMenuOpen || tab === 'notices',
+            onClick: () => setMobileMenuOpen(true),
+          },
+        ]}
       />
 
       <MemberFormModal

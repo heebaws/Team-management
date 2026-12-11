@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, GitBranch, Plus, RotateCcw, Search, Users } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  ChevronRight,
+  GitBranch,
+  Plus,
+  RotateCcw,
+  Search,
+  ShoppingBag,
+  Users,
+} from 'lucide-react';
 import type { BranchNumber, Member } from '../types/business';
 
 interface BinaryTreeViewProps {
@@ -7,6 +17,7 @@ interface BinaryTreeViewProps {
   initialRootId: string;
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
+  onAddProductForMember?: (member: Member) => void;
 }
 
 interface TreeBranchNodeProps {
@@ -17,6 +28,7 @@ interface TreeBranchNodeProps {
   onFocus: (id: string) => void;
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
+  onAddProductForMember?: (member: Member) => void;
 }
 
 function TreeBranchNode({
@@ -27,6 +39,7 @@ function TreeBranchNode({
   onFocus,
   onSelectProfile,
   onAddUnderMember,
+  onAddProductForMember,
 }: TreeBranchNodeProps) {
   const b1Children = allMembers.filter(
     (m) => m.uplineId === node.id && m.uplineBranch === 1
@@ -45,7 +58,9 @@ function TreeBranchNode({
               <span className="font-mono font-semibold text-emerald-700">
                 {node.memberCode}
               </span>
-              <span className="text-slate-300">·</span>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
               <span className="text-slate-600 font-medium truncate">
                 {node.rankName}
               </span>
@@ -68,27 +83,38 @@ function TreeBranchNode({
             type="button"
             onClick={() => onFocus(node.id)}
             title="Focus tree on this member"
-            className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-md flex items-center gap-1 shrink-0"
+            className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-md flex items-center gap-1 shrink-0 whitespace-nowrap"
           >
             Focus ({totalDirect})
             <ChevronRight className="w-3 h-3" />
           </button>
         </div>
 
-        <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-slate-400 truncate">{node.teamName}</span>
+        <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 truncate">{node.teamName}</span>
           <div className="flex items-center gap-1.5 shrink-0">
+            {onAddProductForMember && (
+              <button
+                type="button"
+                onClick={() => onAddProductForMember(node)}
+                aria-label={`Add product for ${node.name}`}
+                className="px-2 py-1 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded flex items-center gap-1 whitespace-nowrap"
+              >
+                <ShoppingBag className="w-3 h-3 text-emerald-700" />
+                Product
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onAddUnderMember(node.id, 1)}
-              className="px-2 py-0.5 font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded"
+              className="px-2 py-1 font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded whitespace-nowrap"
             >
               + B1 ({b1Children.length})
             </button>
             <button
               type="button"
               onClick={() => onAddUnderMember(node.id, 2)}
-              className="px-2 py-0.5 font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded"
+              className="px-2 py-1 font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded whitespace-nowrap"
             >
               + B2 ({b2Children.length})
             </button>
@@ -100,7 +126,7 @@ function TreeBranchNode({
         <div className="ml-3 pl-3 border-l-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="space-y-2">
             <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+              <ArrowDownLeft className="w-3.5 h-3.5" />
               Branch 1 ({b1Children.length})
             </p>
             {b1Children.length === 0 ? (
@@ -122,6 +148,7 @@ function TreeBranchNode({
                   onFocus={onFocus}
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
+                  onAddProductForMember={onAddProductForMember}
                 />
               ))
             )}
@@ -129,7 +156,7 @@ function TreeBranchNode({
 
           <div className="space-y-2">
             <p className="text-[11px] font-semibold text-indigo-700 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />
+              <ArrowDownRight className="w-3.5 h-3.5" />
               Branch 2 ({b2Children.length})
             </p>
             {b2Children.length === 0 ? (
@@ -151,6 +178,7 @@ function TreeBranchNode({
                   onFocus={onFocus}
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
+                  onAddProductForMember={onAddProductForMember}
                 />
               ))
             )}
@@ -166,6 +194,7 @@ export function BinaryTreeView({
   initialRootId,
   onSelectProfile,
   onAddUnderMember,
+  onAddProductForMember,
 }: BinaryTreeViewProps) {
   const [focusId, setFocusId] = useState(initialRootId);
   const [treeJumpQuery, setTreeJumpQuery] = useState('');
@@ -277,15 +306,15 @@ export function BinaryTreeView({
       {/* Focused Root Node + Visual Tree Connectors */}
       <div className="space-y-0">
         <div className="max-w-lg mx-auto bg-white border-2 border-emerald-600 rounded-xl p-5 shadow-xs">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold text-emerald-700">
                   {focusMember.memberCode}
                 </span>
                 {focusMember.uplineId === null && (
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                    Main ID (Root)
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    · Main ID (Root)
                   </span>
                 )}
               </div>
@@ -300,15 +329,27 @@ export function BinaryTreeView({
                 {focusMember.rankName} · {focusMember.teamName}
               </p>
             </div>
-            {focusMember.uplineId && focusMember.id !== initialRootId && (
-              <button
-                type="button"
-                onClick={() => setFocusId(focusMember.uplineId!)}
-                className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap"
-              >
-                Go Up
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {onAddProductForMember && (
+                <button
+                  type="button"
+                  onClick={() => onAddProductForMember(focusMember)}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  Add Product
+                </button>
+              )}
+              {focusMember.uplineId && focusMember.id !== initialRootId && (
+                <button
+                  type="button"
+                  onClick={() => setFocusId(focusMember.uplineId!)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-emerald-700 border border-emerald-200 hover:bg-emerald-50 rounded-lg whitespace-nowrap"
+                >
+                  Go Up
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-200 grid grid-cols-3 gap-2 text-xs">
@@ -351,7 +392,7 @@ export function BinaryTreeView({
               label: 'Branch 1',
               children: branch1Children,
               accent: 'text-emerald-700',
-              dot: 'bg-emerald-600',
+              icon: <ArrowDownLeft className="w-4 h-4" />,
               btn: 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100',
             },
             {
@@ -359,7 +400,7 @@ export function BinaryTreeView({
               label: 'Branch 2',
               children: branch2Children,
               accent: 'text-indigo-700',
-              dot: 'bg-indigo-600',
+              icon: <ArrowDownRight className="w-4 h-4" />,
               btn: 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100',
             },
           ]).map((col) => (
@@ -369,8 +410,8 @@ export function BinaryTreeView({
             >
               <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
                 <div>
-                  <h3 className={`text-sm font-semibold flex items-center gap-2 ${col.accent}`}>
-                    <span className={`w-2 h-2 rounded-full ${col.dot}`} />
+                  <h3 className={`text-sm font-semibold flex items-center gap-1.5 ${col.accent}`}>
+                    {col.icon}
                     {col.label} ({col.children.length} direct)
                   </h3>
                   <p className="text-xs text-slate-500 tabular-nums mt-0.5">
@@ -415,6 +456,7 @@ export function BinaryTreeView({
                       onFocus={(id) => setFocusId(id)}
                       onSelectProfile={onSelectProfile}
                       onAddUnderMember={onAddUnderMember}
+                      onAddProductForMember={onAddProductForMember}
                     />
                   ))}
                 </div>

@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  Eye,
+  EyeOff,
+  GitBranch,
+  KeyRound,
+  Pencil,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import type { BranchNumber, Member, RankRule } from '../types/business';
 
 interface MemberFormModalProps {
@@ -57,6 +67,7 @@ export function MemberFormModal({
   const [uplineBranch, setUplineBranch] = useState<BranchNumber>(defaultBranch);
   const [remarks, setRemarks] = useState('');
   const [pinCode, setPinCode] = useState('password');
+  const [showPin, setShowPin] = useState(false);
   const [rankLevel, setRankLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -64,6 +75,7 @@ export function MemberFormModal({
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setShowPin(false);
     if (editingMember) {
       setMemberCode(editingMember.memberCode);
       setName(editingMember.name);
@@ -150,10 +162,26 @@ export function MemberFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
       <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">
-            {editingMember ? `Edit Member · ${editingMember.memberCode}` : 'Add New Member'}
-          </h2>
+        <div className="sticky top-0 z-10 bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              {editingMember ? (
+                <Pencil className="w-4 h-4" />
+              ) : (
+                <UserPlus className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-slate-900 truncate">
+                {editingMember ? `Edit Member · ${editingMember.memberCode}` : 'Add New Member'}
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                {editingMember
+                  ? 'Update profile details, team placement, or password'
+                  : 'Place a new member under Branch 1 or Branch 2'}
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -197,20 +225,31 @@ export function MemberFormModal({
             <div>
               <label
                 htmlFor="member-form-pin"
-                className="block text-xs font-medium text-slate-700 mb-1"
+                className="text-xs font-medium text-slate-700 mb-1 flex items-center gap-1"
               >
-                Login Password / PIN (4–12 chars)
+                <KeyRound className="w-3 h-3 text-slate-500" />
+                Login Password (4–12 chars)
               </label>
-              <input
-                id="member-form-pin"
-                type="text"
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value)}
-                minLength={4}
-                maxLength={12}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
-                required
-              />
+              <div className="relative">
+                <input
+                  id="member-form-pin"
+                  type={showPin ? 'text' : 'password'}
+                  value={pinCode}
+                  onChange={(e) => setPinCode(e.target.value)}
+                  minLength={4}
+                  maxLength={12}
+                  className="w-full px-3 pr-9 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((v) => !v)}
+                  aria-label={showPin ? 'Hide member password' : 'Show member password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                >
+                  {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -275,8 +314,9 @@ export function MemberFormModal({
               <div>
                 <label
                   htmlFor="member-form-upline"
-                  className="block text-xs font-medium text-slate-700 mb-1"
+                  className="text-xs font-medium text-slate-700 mb-1 flex items-center gap-1"
                 >
+                  <GitBranch className="w-3 h-3 text-slate-500" />
                   Place Under Upline
                 </label>
                 <select
@@ -306,12 +346,17 @@ export function MemberFormModal({
                       key={branch}
                       type="button"
                       onClick={() => setUplineBranch(branch)}
-                      className={`py-2 px-3 text-sm font-medium rounded-lg border transition-colors ${
+                      className={`py-2 px-3 text-sm font-medium rounded-lg border transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
                         uplineBranch === branch
                           ? 'bg-emerald-700 text-white border-emerald-700'
                           : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                       }`}
                     >
+                      {branch === 1 ? (
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowDownRight className="w-3.5 h-3.5" />
+                      )}
                       Branch {branch}
                     </button>
                   ))}
