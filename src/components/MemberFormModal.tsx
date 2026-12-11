@@ -1,0 +1,384 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import type { BranchNumber, Member, RankRule } from '../types/business';
+
+interface MemberFormModalProps {
+  open: boolean;
+  editingMember: Member | null;
+  availableUplines: Member[];
+  defaultUplineId: string;
+  defaultBranch?: BranchNumber;
+  rankRules: RankRule[];
+  isAdmin: boolean;
+  onClose: () => void;
+  onSubmitNew: (input: {
+    memberCode: string;
+    name: string;
+    mobile: string;
+    teamName: string;
+    uplineId: string;
+    uplineBranch: BranchNumber;
+    remarks: string;
+    pinCode: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSubmitEdit: (
+    memberId: string,
+    updates: {
+      name: string;
+      mobile: string;
+      teamName: string;
+      uplineId: string | null;
+      uplineBranch: BranchNumber;
+      remarks: string;
+      pinCode: string;
+      rankLevel?: number;
+      rankName?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+}
+
+export function MemberFormModal({
+  open,
+  editingMember,
+  availableUplines,
+  defaultUplineId,
+  defaultBranch = 1,
+  rankRules,
+  isAdmin,
+  onClose,
+  onSubmitNew,
+  onSubmitEdit,
+}: MemberFormModalProps) {
+  const [memberCode, setMemberCode] = useState('');
+  const [name, setName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [teamName, setTeamName] = useState('');
+  const [uplineId, setUplineId] = useState(defaultUplineId);
+  const [uplineBranch, setUplineBranch] = useState<BranchNumber>(defaultBranch);
+  const [remarks, setRemarks] = useState('');
+  const [pinCode, setPinCode] = useState('password');
+  const [rankLevel, setRankLevel] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (editingMember) {
+      setMemberCode(editingMember.memberCode);
+      setName(editingMember.name);
+      setMobile(editingMember.mobile);
+      setTeamName(editingMember.teamName);
+      setUplineId(editingMember.uplineId ?? '');
+      setUplineBranch(editingMember.uplineBranch);
+      setRemarks(editingMember.remarks);
+      setPinCode(editingMember.pinCode);
+      setRankLevel(editingMember.rankLevel);
+    } else {
+      const nextNum = availableUplines.length + 101;
+      setMemberCode(`HB-${String(nextNum).padStart(3, '0')}`);
+      setName('');
+      setMobile('');
+      const defaultParent = availableUplines.find((m) => m.id === defaultUplineId);
+      setTeamName(defaultParent?.teamName ?? '');
+      setUplineId(defaultUplineId);
+      setUplineBranch(defaultBranch);
+      setRemarks('');
+      setPinCode('password');
+      setRankLevel(0);
+    }
+  }, [availableUplines, defaultBranch, defaultUplineId, editingMember, open]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      if (editingMember) {
+        const chosenRank =
+          rankLevel === 0
+            ? { level: 0, name: 'Starter' }
+            : rankRules.find((r) => r.level === rankLevel) ?? {
+                level: rankLevel,
+                name: editingMember.rankName,
+              };
+        const res = await onSubmitEdit(editingMember.id, {
+          name,
+          mobile,
+          teamName,
+          uplineId: editingMember.uplineId === null ? null : uplineId || null,
+          uplineBranch,
+          remarks,
+          pinCode,
+          rankLevel: chosenRank.level,
+          rankName: chosenRank.name,
+        });
+        if (!res.ok) {
+          setError(res.error || 'Could not update member.');
+        } else {
+          onClose();
+        }
+      } else {
+        const res = await onSubmitNew({
+          memberCode,
+          name,
+          mobile,
+          teamName,
+          uplineId,
+          uplineBranch,
+          remarks,
+          pinCode,
+        });
+        if (!res.ok) {
+          setError(res.error || 'Could not add member.');
+        } else {
+          onClose();
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={editingMember ? `Edit ${editingMember.name}` : 'Add New Member'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-slate-900">
+            {editingMember ? `Edit Member · ${editingMember.memberCode}` : 'Add New Member'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close member form"
+            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {error && (
+            <div
+              role="alert"
+              className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"
+            >
+              {error}
+            </div>
+          )}
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="member-form-code"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Member ID
+              </label>
+              <input
+                id="member-form-code"
+                type="text"
+                value={memberCode}
+                onChange={(e) => setMemberCode(e.target.value)}
+                disabled={Boolean(editingMember)}
+                placeholder="HB-017"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg disabled:bg-slate-100"
+                required
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="member-form-pin"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Login Password / PIN (4–12 chars)
+              </label>
+              <input
+                id="member-form-pin"
+                type="text"
+                value={pinCode}
+                onChange={(e) => setPinCode(e.target.value)}
+                minLength={4}
+                maxLength={12}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="member-form-name"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Full Name
+            </label>
+            <input
+              id="member-form-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Enter member full name"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              required
+            />
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="member-form-mobile"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Mobile Number
+              </label>
+              <input
+                id="member-form-mobile"
+                type="text"
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                placeholder="9847001099"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                required
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="member-form-team"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Team Name
+              </label>
+              <input
+                id="member-form-team"
+                type="text"
+                value={teamName}
+                onChange={(e) => setTeamName(e.target.value)}
+                placeholder="e.g. Malabar Titans"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                required
+              />
+            </div>
+          </div>
+
+          {(!editingMember || editingMember.uplineId !== null) && (
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="member-form-upline"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Place Under Upline
+                </label>
+                <select
+                  id="member-form-upline"
+                  value={uplineId}
+                  onChange={(e) => setUplineId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  required
+                >
+                  {availableUplines
+                    .filter((u) => u.id !== editingMember?.id)
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.memberCode} — {u.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1">
+                  Upline Branch
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {([1, 2] as const).map((branch) => (
+                    <button
+                      key={branch}
+                      type="button"
+                      onClick={() => setUplineBranch(branch)}
+                      className={`py-2 px-3 text-sm font-medium rounded-lg border transition-colors ${
+                        uplineBranch === branch
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      Branch {branch}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {editingMember && isAdmin && (
+            <div>
+              <label
+                htmlFor="member-form-rank"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Rank Override (Auto-updates upward with BV)
+              </label>
+              <select
+                id="member-form-rank"
+                value={rankLevel}
+                onChange={(e) => setRankLevel(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value={0}>Level 0 — Starter</option>
+                {rankRules.map((r) => (
+                  <option key={r.id} value={r.level}>
+                    Level {r.level} — {r.name} ({r.minBv.toLocaleString()} BV)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="member-form-remarks"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Remarks
+            </label>
+            <textarea
+              id="member-form-remarks"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              rows={2}
+              placeholder="Optional leader notes or territory details"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+            >
+              {saving ? 'Saving...' : editingMember ? 'Save Changes' : 'Add Member'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

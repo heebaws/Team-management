@@ -1,0 +1,6 @@
+{
+  "name": "Heebaws — Team Business Manager",
+  "description": "Two-branch binary team business manager with automatic upline BV propagation, 12.5% payout carry-forward calculation, rank progression, member search, PDF reports, and notice board.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,310 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'vmswabeeh552@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'id', 'memberCode', 'name', 'mobile', 'teamName',
+          'uplineId', 'uplineBranch', 'ancestorIds', 'ancestorUids', 'ownerUid',
+          'personalBv', 'branch1TotalBv', 'branch2TotalBv',
+          'branch1ActiveBv', 'branch2ActiveBv', 'totalPaidIncome',
+          'rankLevel', 'rankName', 'remarks', 'pinCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'memberCode', 'name', 'mobile', 'teamName',
+          'uplineId', 'uplineBranch', 'ancestorIds', 'ancestorUids', 'ownerUid',
+          'personalBv', 'branch1TotalBv', 'branch2TotalBv',
+          'branch1ActiveBv', 'branch2ActiveBv', 'totalPaidIncome',
+          'rankLevel', 'rankName', 'remarks', 'pinCode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.memberCode is string && data.memberCode.size() >= 2 && data.memberCode.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.mobile is string && data.mobile.size() >= 5 && data.mobile.size() <= 24 &&
+        data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 80 &&
+        (data.uplineId == null || isValidId(data.uplineId)) &&
+        (data.uplineBranch == 1 || data.uplineBranch == 2) &&
+        data.ancestorIds is list && data.ancestorIds.size() <= 50 &&
+        data.ancestorUids is list && data.ancestorUids.size() <= 50 &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.personalBv is number && data.personalBv >= 0 &&
+        data.branch1TotalBv is number && data.branch1TotalBv >= 0 &&
+        data.branch2TotalBv is number && data.branch2TotalBv >= 0 &&
+        data.branch1ActiveBv is number && data.branch1ActiveBv >= 0 &&
+        data.branch2ActiveBv is number && data.branch2ActiveBv >= 0 &&
+        data.totalPaidIncome is number && data.totalPaidIncome >= 0 &&
+        data.rankLevel is int && data.rankLevel >= 0 && data.rankLevel <= 20 &&
+        data.rankName is string && data.rankName.size() >= 1 && data.rankName.size() <= 60 &&
+        data.remarks is string && data.remarks.size() <= 500 &&
+        data.pinCode is string && data.pinCode.size() >= 4 && data.pinCode.size() <= 12 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'sku', 'name', 'category', 'price', 'bv', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'sku', 'name', 'category', 'price', 'bv', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.price is number && data.price >= 0 &&
+        data.bv is number && data.bv >= 0 &&
+        data.active is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidPurchase(data) {
+      return data.keys().hasAll([
+          'id', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'ancestorUids',
+          'productId', 'productName', 'quantity', 'unitPrice', 'unitBv',
+          'totalPrice', 'totalBv', 'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'ancestorUids',
+          'productId', 'productName', 'quantity', 'unitPrice', 'unitBv',
+          'totalPrice', 'totalBv', 'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.memberId) &&
+        data.memberCode is string && data.memberCode.size() >= 1 && data.memberCode.size() <= 32 &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.ancestorUids is list && data.ancestorUids.size() <= 50 &&
+        isValidId(data.productId) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 1000 &&
+        data.unitPrice is number && data.unitPrice >= 0 &&
+        data.unitBv is number && data.unitBv >= 0 &&
+        data.totalPrice is number && data.totalPrice >= 0 &&
+        data.totalBv is number && data.totalBv >= 0 &&
+        (data.status == 'confirmed' || data.status == 'rejected') &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidRankRule(data) {
+      return data.keys().hasAll(['id', 'level', 'name', 'minBv', 'rewardNote', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'level', 'name', 'minBv', 'rewardNote', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.level is int && data.level >= 1 && data.level <= 20 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.minBv is number && data.minBv >= 0 &&
+        data.rewardNote is string && data.rewardNote.size() <= 200 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidNotice(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'category', 'posterUrl', 'pinned', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'category', 'posterUrl', 'pinned', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        data.category in ['Announcement', 'Poster', 'Payout', 'Rank'] &&
+        data.posterUrl is string && data.posterUrl.size() <= 500 &&
+        data.pinned is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidSettlement(data) {
+      return data.keys().hasAll([
+          'id', 'cycleLabel', 'memberId', 'memberCode', 'memberName', 'ownerUid',
+          'branch1Before', 'branch2Before', 'matchedBv', 'payoutRate',
+          'payoutAmount', 'carryForwardBranch1', 'carryForwardBranch2', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'cycleLabel', 'memberId', 'memberCode', 'memberName', 'ownerUid',
+          'branch1Before', 'branch2Before', 'matchedBv', 'payoutRate',
+          'payoutAmount', 'carryForwardBranch1', 'carryForwardBranch2', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.cycleLabel is string && data.cycleLabel.size() >= 1 && data.cycleLabel.size() <= 80 &&
+        isValidId(data.memberId) &&
+        data.memberCode is string && data.memberCode.size() >= 1 && data.memberCode.size() <= 32 &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.branch1Before is number && data.branch1Before >= 0 &&
+        data.branch2Before is number && data.branch2Before >= 0 &&
+        data.matchedBv is number && data.matchedBv >= 0 &&
+        data.payoutRate is number && data.payoutRate >= 0 && data.payoutRate <= 1 &&
+        data.payoutAmount is number && data.payoutAmount >= 0 &&
+        data.carryForwardBranch1 is number && data.carryForwardBranch1 >= 0 &&
+        data.carryForwardBranch2 is number && data.carryForwardBranch2 >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['id', 'rootMemberId', 'payoutRate', 'rankBasis', 'currencySymbol', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'rootMemberId', 'payoutRate', 'rankBasis', 'currencySymbol', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.rootMemberId) &&
+        data.payoutRate is number && data.payoutRate > 0 && data.payoutRate <= 1 &&
+        data.rankBasis in ['weaker_branch', 'total_network', 'personal_plus_team'] &&
+        data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdmin(incoming());
+      allow update: if isAdmin() && isValidId(uid) && isValidAdmin(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().ownerUid == request.auth.uid || request.auth.uid in existing().ancestorUids))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().ownerUid == request.auth.uid || request.auth.uid in existing().ancestorUids)
+      );
+      allow create: if isVerified() && isValidId(memberId) && isValidMember(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().ownerUid == '' &&
+          incoming().personalBv == 0 &&
+          incoming().branch1TotalBv == 0 &&
+          incoming().branch2TotalBv == 0 &&
+          incoming().branch1ActiveBv == 0 &&
+          incoming().branch2ActiveBv == 0 &&
+          incoming().totalPaidIncome == 0 &&
+          incoming().rankLevel == 0 &&
+          incoming().uplineId is string &&
+          exists(/databases/$(database)/documents/members/$(incoming().uplineId)) &&
+          (
+            get(/databases/$(database)/documents/members/$(incoming().uplineId)).data.ownerUid == request.auth.uid ||
+            request.auth.uid in get(/databases/$(database)/documents/members/$(incoming().uplineId)).data.ancestorUids
+          )
+        )
+      );
+      allow update: if isVerified() && isValidId(memberId) && isValidMember(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().id == existing().id && (
+        isAdmin() ||
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'personalBv', 'branch1TotalBv', 'branch2TotalBv',
+            'branch1ActiveBv', 'branch2ActiveBv', 'rankLevel', 'rankName', 'updatedAt'
+          ]) &&
+          (existing().ownerUid == request.auth.uid || incoming().personalBv == existing().personalBv) &&
+          incoming().personalBv >= existing().personalBv &&
+          incoming().branch1TotalBv >= existing().branch1TotalBv &&
+          incoming().branch2TotalBv >= existing().branch2TotalBv &&
+          incoming().branch1ActiveBv >= existing().branch1ActiveBv &&
+          incoming().branch2ActiveBv >= existing().branch2ActiveBv &&
+          incoming().rankLevel >= existing().rankLevel
+        )
+      );
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().ownerUid == request.auth.uid || request.auth.uid in existing().ancestorUids))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().ownerUid == request.auth.uid || request.auth.uid in existing().ancestorUids)
+      );
+      allow create: if isVerified() && isValidId(purchaseId) && isValidPurchase(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().status == 'confirmed' &&
+          incoming().ownerUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+          exists(/databases/$(database)/documents/members/$(incoming().memberId)) &&
+          get(/databases/$(database)/documents/members/$(incoming().memberId)).data.ownerUid == request.auth.uid
+        )
+      );
+      allow update: if isAdmin() && isValidId(purchaseId) && isValidPurchase(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(purchaseId);
+    }
+
+    match /ranks/{rankId} {
+      allow get: if isSignedIn() && isValidId(rankId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(rankId) && isValidRankRule(incoming());
+      allow update: if isAdmin() && isValidId(rankId) && isValidRankRule(incoming());
+      allow delete: if isAdmin() && isValidId(rankId);
+    }
+
+    match /notices/{noticeId} {
+      allow get: if isSignedIn() && isValidId(noticeId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(noticeId) && isValidNotice(incoming());
+      allow update: if isAdmin() && isValidId(noticeId) && isValidNotice(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(noticeId);
+    }
+
+    match /settlements/{settlementId} {
+      allow get: if isValidId(settlementId) && (
+        isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isAdmin() && isValidId(settlementId) && isValidSettlement(incoming());
+      allow update: if isAdmin() && isValidId(settlementId) && isValidSettlement(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(settlementId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+  }
+}

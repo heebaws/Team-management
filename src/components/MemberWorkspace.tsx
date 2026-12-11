@@ -1,0 +1,1415 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bell,
+  CheckCircle2,
+  FileDown,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Palette,
+  Plus,
+  Receipt,
+  Search,
+  ShoppingBag,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  ActiveSession,
+  BranchNumber,
+  BusinessSettings,
+  Member,
+  Notice,
+  Product,
+  Purchase,
+  RankRule,
+} from '../types/business';
+import {
+  computePayoutPreview,
+  getDownlineMembers,
+  getRankMetric,
+} from '../utils/treeLogic';
+import { exportMembersDirectoryPdf, exportPurchasesReportPdf } from '../utils/pdfExport';
+import { BinaryTreeView } from './BinaryTreeView';
+import { MemberFormModal } from './MemberFormModal';
+import { MemberProfileDrawer } from './MemberProfileDrawer';
+import { NoticeBoardView } from './NoticeBoardView';
+
+type MemberTab = 'overview' | 'purchase' | 'team' | 'history' | 'notices';
+
+interface MemberWorkspaceProps {
+  session: ActiveSession;
+  allMembers: Member[];
+  products: Product[];
+  purchases: Purchase[];
+  rankRules: RankRule[];
+  notices: Notice[];
+  settings: BusinessSettings;
+  onLogout: () => Promise<void>;
+  onOpenThemeEditor: () => void;
+  onChangePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onLogPurchase: (input: {
+    memberId: string;
+    productId: string;
+    quantity: number;
+    notes?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdatePurchase: (
+    purchaseId: string,
+    updates: { quantity: number; status: 'confirmed' | 'rejected'; notes: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onAddDownlineMember: (input: {
+    memberCode: string;
+    name: string;
+    mobile: string;
+    teamName: string;
+    uplineId: string;
+    uplineBranch: BranchNumber;
+    remarks: string;
+    pinCode: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateDownlineMember: (
+    memberId: string,
+    updates: {
+      name: string;
+      mobile: string;
+      teamName: string;
+      uplineId: string | null;
+      uplineBranch: BranchNumber;
+      remarks: string;
+      pinCode: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+}
+
+export function MemberWorkspace({
+  session,
+  allMembers,
+  products,
+  purchases,
+  rankRules,
+  notices,
+  settings,
+  onLogout,
+  onOpenThemeEditor,
+  onChangePassword,
+  onLogPurchase,
+  onUpdatePurchase,
+  onAddDownlineMember,
+  onUpdateDownlineMember,
+}: MemberWorkspaceProps) {
+  const [tab, setTab] = useState<MemberTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const currentMember = useMemo(
+    () =>
+      allMembers.find((m) => m.id === session.memberId) ??
+      allMembers[1] ??
+      allMembers[0] ??
+      null,
+    [allMembers, session.memberId]
+  );
+
+  const downline = useMemo(
+    () => (currentMember ? getDownlineMembers(allMembers, currentMember.id) : []),
+    [allMembers, currentMember]
+  );
+
+  // Scoped members under this leader's authority (self + downline)
+  const teamScopeMembers = useMemo(
+    () => (currentMember ? [currentMember, ...downline] : []),
+    [currentMember, downline]
+  );
+
+  const teamScopeIdSet = useMemo(
+    () => new Set(teamScopeMembers.map((m) => m.id)),
+    [teamScopeMembers]
+  );
+
+  const ownPurchases = useMemo(
+    () =>
+      currentMember
+        ? purchases.filter((p) => p.memberId === currentMember.id)
+        : [],
+    [currentMember, purchases]
+  );
+
+  const teamPurchases = useMemo(
+    () => purchases.filter((p) => teamScopeIdSet.has(p.memberId)),
+    [purchases, teamScopeIdSet]
+  );
+
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.active),
+    [products]
+  );
+
+  // Purchase form state (for self or any downline member)
+  const [purchaseMemberId, setPurchaseMemberId] = useState(
+    () => currentMember?.id || ''
+  );
+  const [selectedProductId, setSelectedProductId] = useState(
+    () => activeProducts[0]?.id || ''
+  );
+  const [quantity, setQuantity] = useState(1);
+  const [orderNotes, setOrderNotes] = useState('');
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
+  const [purchaseSuccess, setPurchaseSuccess] = useState<string | null>(null);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+
+  // Team search, view mode, profile drawer, add/edit modal
+  const [teamSearch, setTeamSearch] = useState('');
+  const [teamViewMode, setTeamViewMode] = useState<'tree' | 'list'>('tree');
+  const [profileMember, setProfileMember] = useState<Member | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [addDefaultUplineId, setAddDefaultUplineId] = useState(
+    currentMember?.id || ''
+  );
+  const [addDefaultBranch, setAddDefaultBranch] = useState<BranchNumber>(1);
+
+  // Team Purchase Ledger filters & Edit/Reject modal
+  const [purchaseScopeFilter, setPurchaseScopeFilter] = useState<'all' | 'self' | 'downline'>('all');
+  const [purchaseSearch, setPurchaseSearch] = useState('');
+  const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
+  const [editPurchaseQty, setEditPurchaseQty] = useState(1);
+  const [editPurchaseStatus, setEditPurchaseStatus] = useState<'confirmed' | 'rejected'>('confirmed');
+  const [editPurchaseNotes, setEditPurchaseNotes] = useState('');
+  const [editPurchaseError, setEditPurchaseError] = useState<string | null>(null);
+
+  // Change Password modal
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [curPassword, setCurPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordMsg, setPasswordMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+
+  if (!currentMember) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md text-center space-y-4">
+          <h1 className="text-lg font-semibold text-slate-900">
+            Leader Profile Not Linked
+          </h1>
+          <p className="text-sm text-slate-600">
+            No member record is currently associated with this session.
+          </p>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg"
+          >
+            Back to Login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const payout = computePayoutPreview(
+    currentMember.branch1ActiveBv,
+    currentMember.branch2ActiveBv,
+    settings.payoutRate
+  );
+
+  const nextRank = rankRules.find((r) => r.level > currentMember.rankLevel) ?? null;
+  const currentMetric = getRankMetric(currentMember, settings.rankBasis);
+
+  const selectedPurchaseMember =
+    teamScopeMembers.find((m) => m.id === purchaseMemberId) ?? currentMember;
+  const selectedProduct =
+    activeProducts.find((p) => p.id === selectedProductId) ?? activeProducts[0];
+  const calculatedBv = selectedProduct ? selectedProduct.bv * quantity : 0;
+  const calculatedPrice = selectedProduct ? selectedProduct.price * quantity : 0;
+
+  const filteredDownline = downline.filter((m) => {
+    const q = teamSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${m.name} ${m.memberCode} ${m.mobile} ${m.teamName} ${m.rankName}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const filteredTeamPurchases = teamPurchases.filter((p) => {
+    if (purchaseScopeFilter === 'self' && p.memberId !== currentMember.id) return false;
+    if (purchaseScopeFilter === 'downline' && p.memberId === currentMember.id) return false;
+    const q = purchaseSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${p.memberName} ${p.memberCode} ${p.productName} ${p.notes}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const openAddDownlineModal = (uplineId?: string, branch: BranchNumber = 1) => {
+    setEditingMember(null);
+    setAddDefaultUplineId(uplineId || currentMember.id);
+    setAddDefaultBranch(branch);
+    setAddModalOpen(true);
+  };
+
+  const openEditDownlineModal = (member: Member) => {
+    setEditingMember(member);
+    setAddModalOpen(true);
+  };
+
+  const openEditPurchase = (p: Purchase) => {
+    setEditingPurchase(p);
+    setEditPurchaseQty(p.quantity);
+    setEditPurchaseStatus(p.status);
+    setEditPurchaseNotes(p.notes);
+    setEditPurchaseError(null);
+  };
+
+  const handleSavePurchaseEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPurchase) return;
+    setEditPurchaseError(null);
+    const res = await onUpdatePurchase(editingPurchase.id, {
+      quantity: editPurchaseQty,
+      status: editPurchaseStatus,
+      notes: editPurchaseNotes,
+    });
+    if (!res.ok) {
+      setEditPurchaseError(res.error || 'Could not update purchase.');
+    } else {
+      setEditingPurchase(null);
+    }
+  };
+
+  const handlePurchaseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProduct) return;
+    setPurchaseError(null);
+    setPurchaseSuccess(null);
+    setPurchaseBusy(true);
+    try {
+      const target = selectedPurchaseMember;
+      const res = await onLogPurchase({
+        memberId: target.id,
+        productId: selectedProduct.id,
+        quantity,
+        notes: orderNotes,
+      });
+      if (!res.ok) {
+        setPurchaseError(res.error || 'Could not record purchase.');
+      } else {
+        setPurchaseSuccess(
+          `Confirmed ${quantity} × ${selectedProduct.name} for ${target.name} (${target.memberCode}) — +${calculatedBv.toLocaleString()} BV credited up the team tree.`
+        );
+        setQuantity(1);
+        setOrderNotes('');
+      }
+    } finally {
+      setPurchaseBusy(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordMsg(null);
+    if (newPassword.trim().length < 4 || newPassword.trim().length > 12) {
+      setPasswordMsg({ ok: false, text: 'New password must be 4 to 12 characters.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordMsg({ ok: false, text: 'New passwords do not match.' });
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      const res = await onChangePassword(curPassword, newPassword);
+      if (res.ok) {
+        setCurPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setPasswordMsg({ ok: true, text: 'Password updated. Use your new password next time you sign in.' });
+      } else {
+        setPasswordMsg({ ok: false, text: res.error || 'Could not update password.' });
+      }
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
+  const navItems: Array<{ id: MemberTab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'My Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'purchase', label: 'Log Purchase', icon: <ShoppingBag className="w-4 h-4" /> },
+    { id: 'team', label: 'My Team & Tree', icon: <Users className="w-4 h-4" /> },
+    { id: 'history', label: 'Team Purchases', icon: <Receipt className="w-4 h-4" /> },
+    { id: 'notices', label: 'Notice Board', icon: <Bell className="w-4 h-4" /> },
+  ];
+
+  const activeNavLabel = navItems.find((n) => n.id === tab)?.label ?? 'My Overview';
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Desktop Sidebar */}
+      <aside
+        data-app-sidebar="true"
+        className="hidden lg:flex w-64 shrink-0 bg-slate-900 text-slate-100 flex-col justify-between border-r border-slate-800"
+      >
+        <div>
+          <div className="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-sm">
+              H
+            </div>
+            <div>
+              <p className="font-display font-bold text-base text-white leading-tight">
+                Heebaws
+              </p>
+              <p className="text-xs text-slate-400">Leader Portal</p>
+            </div>
+          </div>
+
+          <nav className="p-4 space-y-1" aria-label="Leader navigation">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`w-full px-3.5 py-2.5 text-sm font-medium rounded-lg flex items-center gap-3 transition-colors whitespace-nowrap ${
+                  tab === item.id
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-slate-800 space-y-2">
+          <div className="px-2 pb-1">
+            <p className="text-xs font-mono text-emerald-400">{currentMember.memberCode}</p>
+            <p className="text-xs font-medium text-white truncate mt-0.5">
+              {currentMember.name}
+            </p>
+            <p className="text-xs text-slate-400 truncate">{currentMember.rankName}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenThemeEditor}
+            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <Palette className="w-3.5 h-3.5" />
+            Theme
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPasswordMsg(null);
+              setPasswordModalOpen(true);
+            }}
+            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            Change Password
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-64 bg-slate-900 text-slate-100 h-full p-4 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+                <span className="font-display font-bold text-white">
+                  {currentMember.memberCode} · Leader
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="p-1.5 text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <nav className="mt-4 space-y-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2.5 text-sm font-medium rounded-lg flex items-center gap-3 ${
+                      tab === item.id
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="space-y-1 border-t border-slate-800 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenThemeEditor();
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-2"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                Theme
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setPasswordMsg(null);
+                  setPasswordModalOpen(true);
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-2"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Change Password
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-2"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss menu backdrop"
+            className="flex-1 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500 truncate">
+                Leader Portal · {currentMember.memberCode} / {activeNavLabel}
+              </p>
+              <h1 className="text-base font-semibold text-slate-900 truncate">
+                {activeNavLabel}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenThemeEditor}
+              aria-label="Customize app theme"
+              className="p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddDownlineModal(currentMember.id, 1)}
+              className="hidden sm:inline-flex px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+            >
+              Add Team Member
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('purchase')}
+              className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+            >
+              Log Purchase
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+          {/* OVERVIEW */}
+          {tab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs text-slate-500">Current Rank</p>
+                  <p className="mt-1.5 text-lg font-bold text-slate-900">
+                    {currentMember.rankName}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {nextRank
+                      ? `Next: ${nextRank.name} at ${nextRank.minBv.toLocaleString('en-IN')} GBV (${currentMetric.toLocaleString('en-IN')} current)`
+                      : 'Top configured rank reached'}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs text-slate-500">Personal BV</p>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {currentMember.personalBv.toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {ownPurchases.filter((p) => p.status === 'confirmed').length} personal order(s)
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs text-slate-500">Branch 1 Active BV</p>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {currentMember.branch1ActiveBv.toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    Lifetime: {currentMember.branch1TotalBv.toLocaleString()} BV
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs text-slate-500">Branch 2 Active BV</p>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {currentMember.branch2ActiveBv.toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    Lifetime: {currentMember.branch2TotalBv.toLocaleString()} BV
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid lg:grid-cols-12 gap-6">
+                <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Weekly Payout — BV Matching Calculation
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Weekly payout equals 12.5% of the smaller branch BV; excess BV carries forward to next week.
+                    </p>
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-6 py-4 border-y border-slate-200 sm:divide-x sm:divide-slate-200">
+                    <div>
+                      <p className="text-xs text-emerald-800 font-medium">Estimated Payout</p>
+                      <p className="mt-1 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
+                        {settings.currencySymbol}
+                        {payout.payoutAmount.toLocaleString()}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                        12.5% × {payout.matchedBv.toLocaleString()} BV
+                      </p>
+                    </div>
+                    <div className="sm:pl-6">
+                      <p className="text-xs text-slate-500">Carry-Forward Branch 1</p>
+                      <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                        {payout.carryForwardBranch1.toLocaleString()} BV
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">Next cycle active</p>
+                    </div>
+                    <div className="sm:pl-6">
+                      <p className="text-xs text-slate-500">Carry-Forward Branch 2</p>
+                      <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                        {payout.carryForwardBranch2.toLocaleString()} BV
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">Next cycle active</p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Total Earned Across Settled Cycles:{' '}
+                    <strong className="font-mono text-slate-900 tabular-nums">
+                      {settings.currencySymbol}
+                      {currentMember.totalPaidIncome.toLocaleString()}
+                    </strong>{' '}
+                    · Team Size Under You: <strong className="tabular-nums">{downline.length}</strong>
+                  </p>
+                </section>
+
+                <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Latest Notice
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setTab('notices')}
+                      className="text-xs font-medium text-emerald-700 hover:underline"
+                    >
+                      View All
+                    </button>
+                  </div>
+                  {notices[0] ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-emerald-700 font-medium">
+                        {notices[0].category} ·{' '}
+                        {new Date(notices[0].createdAt).toLocaleDateString()}
+                      </p>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {notices[0].title}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-4">
+                        {notices[0].body}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-500">No announcements posted yet.</p>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* LOG PURCHASE (SELF OR ANY TEAM MEMBER UNDER LEADER) */}
+          {tab === 'purchase' && (
+            <div className="grid lg:grid-cols-12 gap-6">
+              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Log Product Purchase
+                  </h2>
+                  <p className="text-sm text-slate-600 mt-0.5">
+                    Add a purchase for yourself or any member under your team. BV calculates automatically and rolls up through every upline branch.
+                  </p>
+                </div>
+
+                {purchaseSuccess && (
+                  <div
+                    role="status"
+                    className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-900 flex items-start gap-2.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <span>{purchaseSuccess}</span>
+                  </div>
+                )}
+
+                {purchaseError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"
+                  >
+                    {purchaseError}
+                  </div>
+                )}
+
+                <form onSubmit={handlePurchaseSubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="member-purchase-target"
+                      className="block text-xs font-medium text-slate-700 mb-1.5"
+                    >
+                      Purchase For Member
+                    </label>
+                    <select
+                      id="member-purchase-target"
+                      value={selectedPurchaseMember.id}
+                      onChange={(e) => setPurchaseMemberId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
+                      required
+                    >
+                      {teamScopeMembers.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.memberCode} — {m.name}
+                          {m.id === currentMember.id ? ' (Self)' : ` · B${m.uplineBranch}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="member-purchase-product"
+                      className="block text-xs font-medium text-slate-700 mb-1.5"
+                    >
+                      Select Product
+                    </label>
+                    <select
+                      id="member-purchase-product"
+                      value={selectedProduct?.id || ''}
+                      onChange={(e) => setSelectedProductId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
+                      required
+                    >
+                      {activeProducts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.sku}) — {p.bv} BV · {settings.currencySymbol}
+                          {p.price.toLocaleString()}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="member-purchase-qty"
+                        className="block text-xs font-medium text-slate-700 mb-1.5"
+                      >
+                        Quantity
+                      </label>
+                      <input
+                        id="member-purchase-qty"
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={quantity}
+                        onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                        className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="member-purchase-notes"
+                        className="block text-xs font-medium text-slate-700 mb-1.5"
+                      >
+                        Order Reference / Notes
+                      </label>
+                      <input
+                        id="member-purchase-notes"
+                        type="text"
+                        value={orderNotes}
+                        onChange={(e) => setOrderNotes(e.target.value)}
+                        placeholder="Optional invoice reference"
+                        className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 gap-4">
+                    <div>
+                      <p className="text-xs text-slate-500">Auto-Calculated BV</p>
+                      <p className="text-xl font-mono font-bold text-emerald-700 tabular-nums mt-0.5">
+                        +{calculatedBv.toLocaleString()} BV
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-500">Total Amount</p>
+                      <p className="text-xl font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                        {settings.currencySymbol}
+                        {calculatedPrice.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={purchaseBusy || !selectedProduct}
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors"
+                  >
+                    {purchaseBusy ? 'Recording Purchase...' : 'Submit Purchase & Credit BV'}
+                  </button>
+                </form>
+              </section>
+
+              <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Active Product Catalog
+                </h3>
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+                  {activeProducts.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedProductId(p.id)}
+                      className={`w-full p-3 text-left text-xs flex items-center justify-between gap-3 transition-colors ${
+                        selectedProduct?.id === p.id
+                          ? 'bg-emerald-50/70'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900">{p.name}</p>
+                        <p className="text-slate-500 mt-0.5">
+                          {p.sku} · {p.category}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <p className="font-semibold text-emerald-700">{p.bv} BV</p>
+                        <p className="text-slate-500">
+                          {settings.currencySymbol}
+                          {p.price.toLocaleString()}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* MY TEAM & TREE (FULL LEADER AUTHORITY OVER DOWNLINE) */}
+          {tab === 'team' && (
+            <div className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="relative flex-1 min-w-[240px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    aria-label="Search my team"
+                    value={teamSearch}
+                    onChange={(e) => setTeamSearch(e.target.value)}
+                    placeholder="Search downline by name, ID, mobile, team, or rank..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setTeamViewMode('tree')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+                        teamViewMode === 'tree'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Tree View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTeamViewMode('list')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+                        teamViewMode === 'list'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      List ({filteredDownline.length})
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportMembersDirectoryPdf(
+                        teamScopeMembers,
+                        `Team Under ${currentMember.memberCode}`,
+                        settings
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    Export Team PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openAddDownlineModal(currentMember.id, 1)}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Under Team
+                  </button>
+                </div>
+              </div>
+
+              {teamViewMode === 'tree' ? (
+                <BinaryTreeView
+                  allMembers={teamScopeMembers}
+                  initialRootId={currentMember.id}
+                  onSelectProfile={(m) => setProfileMember(m)}
+                  onAddUnderMember={(uplineId, branch) => openAddDownlineModal(uplineId, branch)}
+                />
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  {filteredDownline.length === 0 ? (
+                    <p className="p-8 text-center text-sm text-slate-500">
+                      No downline members found under your team yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                          <tr>
+                            <th className="py-3 px-4 font-medium">ID</th>
+                            <th className="py-3 px-4 font-medium">Name &amp; Mobile</th>
+                            <th className="py-3 px-4 font-medium">Branch</th>
+                            <th className="py-3 px-4 font-medium">Rank</th>
+                            <th className="py-3 px-4 font-medium text-right">B1 BV</th>
+                            <th className="py-3 px-4 font-medium text-right">B2 BV</th>
+                            <th className="py-3 px-4 font-medium text-right">Personal BV</th>
+                            <th className="py-3 px-4 font-medium text-right">Manage</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {filteredDownline.map((m) => (
+                            <tr key={m.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-4 font-mono font-semibold text-emerald-700">
+                                {m.memberCode}
+                              </td>
+                              <td className="py-3 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() => setProfileMember(m)}
+                                  className="font-semibold text-slate-900 hover:underline text-left"
+                                >
+                                  {m.name}
+                                </button>
+                                <div className="text-slate-500 font-mono">{m.mobile}</div>
+                              </td>
+                              <td className="py-3 px-4">Branch {m.uplineBranch}</td>
+                              <td className="py-3 px-4 font-medium">{m.rankName}</td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums">
+                                {m.branch1TotalBv.toLocaleString()}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums">
+                                {m.branch2TotalBv.toLocaleString()}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums">
+                                {m.personalBv.toLocaleString()}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setProfileMember(m)}
+                                  className="text-emerald-700 hover:underline font-medium mr-3"
+                                >
+                                  Profile
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditDownlineModal(m)}
+                                  className="text-slate-600 hover:text-slate-900 font-medium"
+                                >
+                                  Edit
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TEAM PURCHASES LEDGER */}
+          {tab === 'history' && (
+            <div className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    {([
+                      { id: 'all', label: `All Team (${teamPurchases.length})` },
+                      { id: 'self', label: `My Orders (${ownPurchases.length})` },
+                      { id: 'downline', label: 'Downline' },
+                    ] as const).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setPurchaseScopeFilter(item.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+                          purchaseScopeFilter === item.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      aria-label="Search team purchases"
+                      value={purchaseSearch}
+                      onChange={(e) => setPurchaseSearch(e.target.value)}
+                      placeholder="Filter by member, ID, or product..."
+                      className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPurchasesReportPdf(
+                        filteredTeamPurchases,
+                        `Team Purchases · ${currentMember.memberCode}`,
+                        settings
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    Export BV PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('purchase')}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+                  >
+                    Add Purchase
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                {filteredTeamPurchases.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    No purchases found under your team yet.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                          <th className="py-3 px-4 font-medium">Date</th>
+                          <th className="py-3 px-4 font-medium">Member</th>
+                          <th className="py-3 px-4 font-medium">Product</th>
+                          <th className="py-3 px-4 font-medium text-right">Qty</th>
+                          <th className="py-3 px-4 font-medium text-right">Total BV</th>
+                          <th className="py-3 px-4 font-medium text-right">Price</th>
+                          <th className="py-3 px-4 font-medium">Status</th>
+                          <th className="py-3 px-4 font-medium text-right">Manage</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {filteredTeamPurchases.map((p) => (
+                          <tr key={p.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                              {new Date(p.createdAt).toLocaleDateString()}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="font-mono font-semibold text-emerald-700">
+                                {p.memberCode}
+                              </span>{' '}
+                              <span className="font-medium text-slate-900">{p.memberName}</span>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-900">
+                              {p.productName}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {p.quantity}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                              {p.totalBv.toLocaleString()} BV
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {settings.currencySymbol}
+                              {p.totalPrice.toLocaleString()}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={
+                                  p.status === 'confirmed'
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-red-600 font-medium'
+                                }
+                              >
+                                {p.status === 'confirmed' ? 'Confirmed' : 'Rejected'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => openEditPurchase(p)}
+                                className="text-emerald-700 hover:underline font-medium"
+                              >
+                                Edit / Reject
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* NOTICE BOARD */}
+          {tab === 'notices' && (
+            <NoticeBoardView
+              notices={notices}
+              isAdmin={false}
+              onSaveNotice={async () => ({ ok: false })}
+              onDeleteNotice={async () => undefined}
+            />
+          )}
+        </main>
+      </div>
+
+      <MemberProfileDrawer
+        member={profileMember}
+        allMembers={teamScopeMembers}
+        purchases={purchases}
+        settings={settings}
+        canEdit={Boolean(profileMember && profileMember.id !== currentMember.id)}
+        onClose={() => setProfileMember(null)}
+        onSelectMember={(m) => setProfileMember(m)}
+        onEditMember={(m) => {
+          setProfileMember(null);
+          openEditDownlineModal(m);
+        }}
+      />
+
+      <MemberFormModal
+        open={addModalOpen}
+        editingMember={editingMember}
+        availableUplines={teamScopeMembers}
+        defaultUplineId={addDefaultUplineId}
+        defaultBranch={addDefaultBranch}
+        rankRules={rankRules}
+        isAdmin={false}
+        onClose={() => {
+          setAddModalOpen(false);
+          setEditingMember(null);
+        }}
+        onSubmitNew={onAddDownlineMember}
+        onSubmitEdit={onUpdateDownlineMember}
+      />
+
+      {/* Leader Edit / Reject Purchase Modal */}
+      {editingPurchase && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Team Purchase Entry"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                Edit or Reject Purchase
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPurchase(null)}
+                aria-label="Close purchase modal"
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSavePurchaseEdit} className="p-6 space-y-4">
+              {editPurchaseError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {editPurchaseError}
+                </p>
+              )}
+              <p className="text-xs text-slate-600">
+                {editingPurchase.memberCode} · {editingPurchase.memberName} —{' '}
+                <strong>{editingPurchase.productName}</strong> ({editingPurchase.unitBv} BV/unit)
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="leader-edit-pur-qty"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Quantity
+                  </label>
+                  <input
+                    id="leader-edit-pur-qty"
+                    type="number"
+                    min={1}
+                    value={editPurchaseQty}
+                    onChange={(e) => setEditPurchaseQty(Math.max(1, Number(e.target.value)))}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="leader-edit-pur-status"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Status
+                  </label>
+                  <select
+                    id="leader-edit-pur-status"
+                    value={editPurchaseStatus}
+                    onChange={(e) =>
+                      setEditPurchaseStatus(e.target.value as 'confirmed' | 'rejected')
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="confirmed">Confirmed</option>
+                    <option value="rejected">Rejected (Reverse BV)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leader-edit-pur-notes"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Leader Note
+                </label>
+                <input
+                  id="leader-edit-pur-notes"
+                  type="text"
+                  value={editPurchaseNotes}
+                  onChange={(e) => setEditPurchaseNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPurchase(null)}
+                  className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                >
+                  Apply &amp; Update Tree BV
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Leader Change Password Modal */}
+      {passwordModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Leader Password"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                Change Password ({currentMember.memberCode})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                aria-label="Close password modal"
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handlePasswordSubmit} className="p-6 space-y-4">
+              {passwordMsg && (
+                <div
+                  role="alert"
+                  className={`p-3 rounded-lg text-xs border ${
+                    passwordMsg.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {passwordMsg.text}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="leader-cur-pass"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Current Password
+                </label>
+                <input
+                  id="leader-cur-pass"
+                  type="password"
+                  value={curPassword}
+                  onChange={(e) => setCurPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leader-new-pass"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  New Password (4–12 characters)
+                </label>
+                <input
+                  id="leader-new-pass"
+                  type="password"
+                  minLength={4}
+                  maxLength={12}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leader-confirm-pass"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Confirm New Password
+                </label>
+                <input
+                  id="leader-confirm-pass"
+                  type="password"
+                  minLength={4}
+                  maxLength={12}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={passwordBusy}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+                >
+                  {passwordBusy ? 'Updating...' : 'Save Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
