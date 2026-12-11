@@ -36,6 +36,15 @@ import {
 } from '../utils/treeLogic';
 import { createStarterDataset, DEFAULT_SETTINGS, STARTER_RANK_RULES } from '../utils/seedData';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrors';
+import {
+  hashWebPassword,
+  loadStaticAdminCredential,
+  saveStaticAdminCredential,
+  validateStaticPassword,
+  validateStaticUsername,
+  verifyStaticAdminCredentials,
+  verifyWebPassword,
+} from '../utils/staticAdminAuth';
 
 const DEMO_STORAGE_KEY = 'heebaws_demo_workspace_v2';
 const LEGACY_SESSION_KEY = 'heebaws_active_session_v1';
@@ -149,6 +158,7 @@ export function useBusinessStore() {
   const [data, setData] = useState<WorkspaceData>(() => loadDemoWorkspace());
   // Keep auth session and Bearer token strictly in React memory (never persisted in localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [staticAdminMode, setStaticAdminMode] = useState(false);
   const [session, setSession] = useState<ActiveSession | null>(() => {
     try {
       localStorage.removeItem(LEGACY_SESSION_KEY);
@@ -186,7 +196,8 @@ export function useBusinessStore() {
   const refreshAuthStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/auth/status');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = (await res.json()) as {
           adminConfigured?: boolean;
           adminUsername?: string;
@@ -196,16 +207,23 @@ export function useBusinessStore() {
         setAuthStatus({
           loading: false,
           adminConfigured: Boolean(json.adminConfigured),
-          adminUsername: json.adminUsername || 'admin',
+          adminUsername: json.adminUsername || 'heebaws',
           envConfigured: Boolean(json.envConfigured),
           canChangePassword: json.canChangePassword ?? Boolean(json.adminConfigured),
         });
         return;
       }
     } catch {
-      // fall through
+      // fall through to static deployment fallback
     }
-    setAuthStatus((prev) => ({ ...prev, loading: false }));
+    const staticCred = loadStaticAdminCredential();
+    setAuthStatus({
+      loading: false,
+      adminConfigured: true,
+      adminUsername: staticCred.username,
+      envConfigured: false,
+      canChangePassword: true,
+    });
   }, []);
 
   useEffect(() => {
@@ -451,13 +469,17 @@ export function useBusinessStore() {
         }
       }
 
+      let shouldTryStaticFallback = false;
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password }),
         });
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+
+        if (res.ok && isJson) {
           const json = (await res.json()) as {
             ok?: boolean;
             token?: string;
@@ -466,6 +488,7 @@ export function useBusinessStore() {
           if (json.ok && json.token) {
             setData(localData);
             setAdminToken(json.token);
+            setStaticAdminMode(false);
             setCloudEmpty(false);
             setCloudError(null);
             setSession({
@@ -478,9 +501,36 @@ export function useBusinessStore() {
             });
             return { ok: true };
           }
+        } else if (res.status === 404 || res.status === 405 || !isJson) {
+          // Static deployment without /api backend (e.g., Vercel Vite static build)
+          shouldTryStaticFallback = true;
+        } else {
+          // Live backend responded explicitly (e.g. 401 invalid credentials)
+          return { ok: false, error: 'Invalid username or password.' };
         }
       } catch {
-        // Fall through to clean error message
+        shouldTryStaticFallback = true;
+      }
+
+      if (shouldTryStaticFallback) {
+        const staticCred = loadStaticAdminCredential();
+        const staticOk = await verifyStaticAdminCredentials(cleanUser, password, staticCred);
+        if (staticOk) {
+          setData(localData);
+          setAdminToken(null);
+          setStaticAdminMode(true);
+          setCloudEmpty(false);
+          setCloudError(null);
+          setSession({
+            mode: 'demo',
+            role: 'admin',
+            memberId: localData.settings.rootMemberId,
+            displayName: `${staticCred.username} (Admin)`,
+            email: null,
+            uid: null,
+          });
+          return { ok: true };
+        }
       }
 
       return { ok: false, error: 'Invalid username or password.' };
@@ -494,6 +544,36 @@ export function useBusinessStore() {
       newPassword: string,
       nextUsername?: string
     ): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken && staticAdminMode) {
+        const currentCred = loadStaticAdminCredential();
+        const currentOk = await verifyWebPassword(currentPassword, currentCred.passwordHash);
+        if (!currentOk) {
+          return { ok: false, error: 'Current password is incorrect.' };
+        }
+        const validatedUser = nextUsername
+          ? validateStaticUsername(nextUsername)
+          : currentCred.username;
+        if (!validatedUser) {
+          return { ok: false, error: 'Username must be 2-64 valid characters.' };
+        }
+        const validatedPass = validateStaticPassword(newPassword);
+        if (!validatedPass) {
+          return { ok: false, error: 'New password must be between 6 and 128 characters.' };
+        }
+        const nextHash = await hashWebPassword(validatedPass);
+        saveStaticAdminCredential({ username: validatedUser, passwordHash: nextHash });
+        setAuthStatus((prev) => ({
+          ...prev,
+          adminUsername: validatedUser,
+          envConfigured: false,
+          canChangePassword: true,
+        }));
+        setSession((prev) =>
+          prev ? { ...prev, displayName: `${validatedUser} (Admin)` } : prev
+        );
+        return { ok: true };
+      }
+
       if (!adminToken) {
         return { ok: false, error: 'Please sign in as Admin first.' };
       }
@@ -536,7 +616,7 @@ export function useBusinessStore() {
         return { ok: false, error: 'Unable to update password right now.' };
       }
     },
-    [adminToken]
+    [adminToken, staticAdminMode]
   );
 
   const signInAdminWithGoogle = useCallback(async () => {
@@ -587,6 +667,7 @@ export function useBusinessStore() {
     }
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setAdminToken(null);
+    setStaticAdminMode(false);
     setSession(null);
     setCloudError(null);
   }, [firebaseUser, session?.mode]);
