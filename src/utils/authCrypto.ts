@@ -123,3 +123,49 @@ export function verifyAuthToken(token: string, secret: string): AdminTokenPayloa
     return null;
   }
 }
+
+export interface StoredAdminCredential {
+  username: string;
+  passwordHash: string;
+  claimedAt: string;
+  updatedAt: string;
+  changedByAdmin?: boolean;
+}
+
+export type ActiveAdminAuth =
+  | { mode: 'env'; username: string; password: string }
+  | { mode: 'claimed'; username: string; passwordHash: string; claimedAt: string };
+
+export function resolveActiveAdminAuth(options: {
+  envConfig: { username: string; password: string } | null;
+  claimed: StoredAdminCredential | null;
+  bootstrap: { username: string; passwordHash: string; claimedAt: string };
+}): ActiveAdminAuth {
+  const { envConfig, claimed, bootstrap } = options;
+  if (claimed?.changedByAdmin) {
+    return {
+      mode: 'claimed',
+      username: claimed.username,
+      passwordHash: claimed.passwordHash,
+      claimedAt: claimed.claimedAt,
+    };
+  }
+  if (envConfig) {
+    return { mode: 'env', username: envConfig.username, password: envConfig.password };
+  }
+  if (claimed) {
+    return {
+      mode: 'claimed',
+      username: claimed.username,
+      passwordHash: claimed.passwordHash,
+      claimedAt: claimed.claimedAt,
+    };
+  }
+  return {
+    mode: 'claimed',
+    username: bootstrap.username,
+    passwordHash: bootstrap.passwordHash,
+    claimedAt: bootstrap.claimedAt,
+  };
+}
+

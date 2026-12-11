@@ -172,7 +172,7 @@ export function useBusinessStore() {
   const [authStatus, setAuthStatus] = useState<AuthServerStatus>({
     loading: true,
     adminConfigured: true,
-    adminUsername: 'admin',
+    adminUsername: 'heebaws',
     envConfigured: false,
     canChangePassword: true,
   });

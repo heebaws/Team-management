@@ -25,7 +25,7 @@ export function PortalLogin({
   const [showPassword, setShowPassword] = useState(false);
 
   // First-run Admin setup fields
-  const [setupUsername, setSetupUsername] = useState(authStatus.adminUsername || 'admin');
+  const [setupUsername, setSetupUsername] = useState(authStatus.adminUsername || 'heebaws');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirm, setSetupConfirm] = useState('');
 
@@ -277,7 +277,7 @@ export function PortalLogin({
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="e.g. admin, amina, faisal, or HB-002"
+                    placeholder="e.g. heebaws, amina, faisal, or HB-002"
                     autoComplete="username"
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
                     required

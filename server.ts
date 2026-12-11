@@ -5,22 +5,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   hashPassword,
+  resolveActiveAdminAuth,
   signAuthToken,
   validatePassword,
   validateUsername,
   verifyAuthToken,
   verifyPasswordHash,
   verifyPlaintextConstantTime,
+  type ActiveAdminAuth,
   type AdminTokenPayload,
+  type StoredAdminCredential,
 } from './src/utils/authCrypto.ts';
 
-interface StoredAdminCredential {
-  username: string;
-  passwordHash: string;
-  claimedAt: string;
-  updatedAt: string;
-  changedByAdmin?: boolean;
-}
+// Salted scrypt digest for the default admin login used when env secrets are absent (e.g. shared links)
+const DEFAULT_BOOTSTRAP_ADMIN_HASH =
+  '1a9641f9c41ba9b683bd888202451cb8:42e26eebcd288a5646423d59675a31fa2f2e8929da56d68b988fc4f35e2b093ea6b98189698f1c6d100be9144057172988cbff80837ea187172071c89ba9924e';
 
 interface AuthenticatedRequest extends Request {
   admin?: AdminTokenPayload;
@@ -34,7 +33,7 @@ const AUTH_FILE_PATH = path.join(AUTH_DATA_DIR, 'admin-auth.json');
 function getEnvAdminConfig(): { username: string; password: string } | null {
   const password = process.env.ADMIN_PASSWORD?.trim();
   if (!password) return null;
-  const username = validateUsername(process.env.ADMIN_USERNAME || 'admin') || 'admin';
+  const username = validateUsername(process.env.ADMIN_USERNAME || 'heebaws') || 'heebaws';
   return { username, password };
 }
 
@@ -62,32 +61,17 @@ function readClaimedAdmin(): StoredAdminCredential | null {
   return null;
 }
 
-function getActiveAdminAuth():
-  | { mode: 'env'; username: string; password: string }
-  | { mode: 'claimed'; username: string; passwordHash: string; claimedAt: string }
-  | null {
-  const claimed = readClaimedAdmin();
-  if (claimed?.changedByAdmin) {
-    return {
-      mode: 'claimed',
-      username: claimed.username,
-      passwordHash: claimed.passwordHash,
-      claimedAt: claimed.claimedAt,
-    };
-  }
-  const envCfg = getEnvAdminConfig();
-  if (envCfg) {
-    return { mode: 'env', username: envCfg.username, password: envCfg.password };
-  }
-  if (claimed) {
-    return {
-      mode: 'claimed',
-      username: claimed.username,
-      passwordHash: claimed.passwordHash,
-      claimedAt: claimed.claimedAt,
-    };
-  }
-  return null;
+function getActiveAdminAuth(): ActiveAdminAuth {
+  const bootstrapUsername = validateUsername(process.env.ADMIN_USERNAME || 'heebaws') || 'heebaws';
+  return resolveActiveAdminAuth({
+    envConfig: getEnvAdminConfig(),
+    claimed: readClaimedAdmin(),
+    bootstrap: {
+      username: bootstrapUsername,
+      passwordHash: DEFAULT_BOOTSTRAP_ADMIN_HASH,
+      claimedAt: '2026-12-11T00:00:00.000Z',
+    },
+  });
 }
 
 function writeClaimedAdmin(record: StoredAdminCredential): void {
@@ -120,9 +104,9 @@ async function startServer() {
     const active = getActiveAdminAuth();
     res.json({
       adminConfigured: Boolean(active),
-      adminUsername: active?.username ?? 'admin',
-      envConfigured: active?.mode === 'env',
-      canChangePassword: Boolean(active),
+      adminUsername: active.username,
+      envConfigured: active.mode === 'env',
+      canChangePassword: true,
     });
   });
 
@@ -131,8 +115,8 @@ async function startServer() {
       res.status(409).json({ ok: false, error: 'Admin password is already configured via environment secrets.' });
       return;
     }
-    if (readClaimedAdmin()) {
-      res.status(409).json({ ok: false, error: 'Admin account has already been set up. Please sign in.' });
+    if (readClaimedAdmin() || getActiveAdminAuth()) {
+      res.status(409).json({ ok: false, error: 'Admin account is already active. Please sign in.' });
       return;
     }
 
