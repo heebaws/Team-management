@@ -217,12 +217,28 @@ test('isMemberInLeaderScope confines leader authority strictly to self and downl
   assert.equal(isMemberInLeaderScope(members, 'hb-002', 'hb-001', true), false);
 });
 
-import { canViewWeeklyPayouts, getLeaderVolumeSummary } from './treeLogic';
+import {
+  canViewWeeklyPayouts,
+  computeInitialMemberBvAndRank,
+  DEFAULT_USER_PASSWORD,
+  getLeaderVolumeSummary,
+  isAnyAdminRole,
+  isSuperAdminRole,
+  resolveAdminScopedMembers,
+  resolveEffectiveAppName,
+} from './treeLogic';
 
-test('weekly payout visibility is restricted strictly to super admin role', () => {
-  assert.equal(canViewWeeklyPayouts('admin'), true);
+test('weekly payout visibility is restricted strictly to super_admin role', () => {
+  assert.equal(canViewWeeklyPayouts('super_admin'), true);
+  assert.equal(canViewWeeklyPayouts('admin'), false);
   assert.equal(canViewWeeklyPayouts('member'), false);
   assert.equal(canViewWeeklyPayouts(undefined), false);
+
+  assert.equal(isSuperAdminRole('super_admin'), true);
+  assert.equal(isSuperAdminRole('admin'), false);
+  assert.equal(isAnyAdminRole('super_admin'), true);
+  assert.equal(isAnyAdminRole('admin'), true);
+  assert.equal(isAnyAdminRole('member'), false);
 
   const leader = makeMember({
     id: 'hb-002',
@@ -233,5 +249,94 @@ test('weekly payout visibility is restricted strictly to super admin role', () =
   assert.equal(summary.matchedActiveBv, 3600);
   assert.equal(summary.downlineCount, 7);
   assert.equal(summary.confirmedTeamOrders, 11);
+});
+
+test('applyBvDeltaToTree credits Branch 1 or Branch 2 directly for self-purchases without needing downline members and rolls up uplines', () => {
+  const root = makeMember({ id: 'hb-001', uplineId: null, uplineBranch: 1 });
+  const amina = makeMember({ id: 'hb-002', uplineId: 'hb-001', uplineBranch: 1 });
+  const faisal = makeMember({ id: 'hb-003', uplineId: 'hb-001', uplineBranch: 2 });
+
+  // Amina purchases 1000 BV on her own Branch 2 with zero members under Branch 2
+  const resB2 = applyBvDeltaToTree([root, amina, faisal], 'hb-002', 1000, sampleRanks, 'weaker_branch', NOW, 'branch2');
+  const map1 = new Map(resB2.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(map1.get('hb-002')!.branch2TotalBv, 1000);
+  assert.equal(map1.get('hb-002')!.branch2ActiveBv, 1000);
+  assert.equal(map1.get('hb-002')!.personalBv, 0);
+  // Rolls up to root's Branch 1 (since Amina sits on Root's Branch 1)
+  assert.equal(map1.get('hb-001')!.branch1TotalBv, 1000);
+
+  // Main ID purchases 700 BV on Main ID's own Branch 1 directly
+  const resRootB1 = applyBvDeltaToTree(resB2.updatedMembers, 'hb-001', 700, sampleRanks, 'weaker_branch', NOW, 'branch1');
+  const map2 = new Map(resRootB1.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(map2.get('hb-001')!.branch1TotalBv, 1700);
+  assert.equal(map2.get('hb-001')!.branch1ActiveBv, 1700);
+
+  // Reversal (e.g. BV Ledger edit/reject) subtracts accurately from target branch
+  const resReverse = applyBvDeltaToTree(resRootB1.updatedMembers, 'hb-002', -1000, sampleRanks, 'weaker_branch', NOW, 'branch2');
+  const map3 = new Map(resReverse.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(map3.get('hb-002')!.branch2TotalBv, 0);
+  assert.equal(map3.get('hb-001')!.branch1TotalBv, 700);
+});
+
+test('computeInitialMemberBvAndRank initializes optional Main/B1/B2 BVs and rank when adding an existing member later', () => {
+  const init = computeInitialMemberBvAndRank(
+    { personalBv: 300, branch1Bv: 2500, branch2Bv: 2200 },
+    sampleRanks,
+    'weaker_branch'
+  );
+  assert.equal(init.personalBv, 300);
+  assert.equal(init.branch1TotalBv, 2500);
+  assert.equal(init.branch2TotalBv, 2200);
+  assert.equal(init.branch1ActiveBv, 2500);
+  assert.equal(init.branch2ActiveBv, 2200);
+  assert.equal(init.rankLevel, 2);
+  assert.equal(init.rankName, 'Rank 2 — Silver');
+});
+
+test('sub-admin scoping, default password BTEAM 2015, and custom appName resolution work accurately', () => {
+  assert.equal(DEFAULT_USER_PASSWORD, 'BTEAM 2015');
+
+  const root = makeMember({ id: 'hb-001', uplineId: null });
+  const b1 = makeMember({ id: 'hb-002', uplineId: 'hb-001', uplineBranch: 1 });
+  const b1Child = makeMember({ id: 'hb-004', uplineId: 'hb-002', uplineBranch: 1 });
+  const b2 = makeMember({ id: 'hb-003', uplineId: 'hb-001', uplineBranch: 2 });
+  const members = [root, b1, b1Child, b2];
+
+  const scoped = resolveAdminScopedMembers(members, 'hb-002').map((m) => m.id);
+  assert.deepEqual(scoped, ['hb-002', 'hb-004']);
+
+  const subAdmins = [
+    {
+      id: 'adm-1',
+      username: 'malabar_admin',
+      displayName: 'Malabar Lead',
+      password: DEFAULT_USER_PASSWORD,
+      scopedMemberId: 'hb-002',
+      appName: 'Malabar Network',
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+  ];
+
+  // Super Admin sees global name
+  assert.equal(
+    resolveEffectiveAppName({ role: 'super_admin', subAdmins, members, globalAppName: 'Heebaws' }),
+    'Heebaws'
+  );
+  // Delegated Admin sees their custom app name
+  assert.equal(
+    resolveEffectiveAppName({ role: 'admin', subAdminId: 'adm-1', subAdmins, members, globalAppName: 'Heebaws' }),
+    'Malabar Network'
+  );
+  // Members placed under that delegated Admin's team see Malabar Network
+  assert.equal(
+    resolveEffectiveAppName({ role: 'member', memberId: 'hb-004', subAdmins, members, globalAppName: 'Heebaws' }),
+    'Malabar Network'
+  );
+  // Unrelated branch falls back to global app name
+  assert.equal(
+    resolveEffectiveAppName({ role: 'member', memberId: 'hb-003', subAdmins, members, globalAppName: 'Heebaws' }),
+    'Heebaws'
+  );
 });
 

@@ -15,9 +15,11 @@ import {
   Palette,
   Pencil,
   Plus,
+  PlusCircle,
   Receipt,
   Search,
-  ShoppingBag,
+  ShieldCheck,
+  Tag,
   Trash2,
   UserCheck,
   UserPlus,
@@ -29,6 +31,7 @@ import type {
   ActiveSession,
   BranchNumber,
   BusinessSettings,
+  BvCreditTarget,
   Member,
   Notice,
   Product,
@@ -36,10 +39,16 @@ import type {
   RankBasis,
   RankRule,
   Settlement,
+  SubAdmin,
 } from '../types/business';
 import {
   computePayoutPreview,
+  DEFAULT_USER_PASSWORD,
   filterAndPaginateMembers,
+  getBvTargetLabel,
+  isSuperAdminRole,
+  resolveAdminScopedMembers,
+  resolveEffectiveAppName,
   type MemberSortField,
 } from '../utils/treeLogic';
 import {
@@ -51,10 +60,10 @@ import { MemberFormModal } from './MemberFormModal';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
 import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
-import { getProductCategoryIcon, QuickPurchaseModal } from './QuickPurchaseModal';
+import { BvEntryBuilderForm, getProductCategoryIcon, QuickBvModal } from './QuickPurchaseModal';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
-type AdminTab = 'overview' | 'mainid' | 'tree' | 'members' | 'purchases' | 'catalog' | 'notices';
+type AdminTab = 'overview' | 'mainid' | 'tree' | 'members' | 'purchases' | 'catalog' | 'admins' | 'notices';
 
 interface AdminWorkspaceProps {
   session: ActiveSession;
@@ -66,6 +75,7 @@ interface AdminWorkspaceProps {
   notices: Notice[];
   settlements: Settlement[];
   settings: BusinessSettings;
+  subAdmins: SubAdmin[];
   cloudEmpty: boolean;
   loadingCloud: boolean;
   onSeedCloud: () => Promise<void>;
@@ -75,6 +85,29 @@ interface AdminWorkspaceProps {
     newPassword: string,
     nextUsername?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onChangeSubAdminPassword: (
+    subAdminId: string,
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onAddSubAdmin: (input: {
+    username: string;
+    displayName: string;
+    password: string;
+    scopedMemberId: string | null;
+    appName: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateSubAdmin: (
+    subAdminId: string,
+    updates: {
+      displayName: string;
+      password?: string;
+      scopedMemberId: string | null;
+      appName: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteSubAdmin: (subAdminId: string) => Promise<void>;
+  onUpdateAppName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenThemeEditor: () => void;
   onResetDemo: () => void;
   onLogout: () => Promise<void>;
@@ -87,6 +120,9 @@ interface AdminWorkspaceProps {
     uplineBranch: BranchNumber;
     remarks: string;
     pinCode: string;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateMember: (
     memberId: string,
@@ -102,15 +138,20 @@ interface AdminWorkspaceProps {
       rankName?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
-  onAdminLogPurchase: (input: {
+  onAdminLogBvEntry: (input: {
     memberId: string;
-    productId: string;
-    quantity: number;
+    creditTarget: BvCreditTarget;
+    bv: number;
     notes?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  onAdminUpdatePurchase: (
+  onAdminUpdateBvEntry: (
     purchaseId: string,
-    updates: { quantity: number; status: 'confirmed' | 'rejected'; notes: string }
+    updates: {
+      bv: number;
+      creditTarget: BvCreditTarget;
+      status: 'confirmed' | 'rejected';
+      notes: string;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   onSaveProduct: (input: {
     id?: string;
@@ -154,18 +195,24 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     notices,
     settlements,
     settings,
+    subAdmins,
     cloudEmpty,
     loadingCloud,
     onSeedCloud,
     onConnectCloud,
     onChangeAdminPassword,
+    onChangeSubAdminPassword,
+    onAddSubAdmin,
+    onUpdateSubAdmin,
+    onDeleteSubAdmin,
+    onUpdateAppName,
     onOpenThemeEditor,
     onResetDemo,
     onLogout,
     onAddMember,
     onUpdateMember,
-    onAdminLogPurchase,
-    onAdminUpdatePurchase,
+    onAdminLogBvEntry,
+    onAdminUpdateBvEntry,
     onSaveProduct,
     onDeleteProduct,
     onSaveRankRule,
@@ -175,6 +222,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     onSaveNotice,
     onDeleteNotice,
   } = props;
+
+  const isSuperAdmin = isSuperAdminRole(session.role);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -203,25 +252,36 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   );
   const [settlementFeedback, setSettlementFeedback] = useState<string | null>(null);
 
-  // Purchases Ledger state
+  // BV Ledger state
   const [purchaseSearch, setPurchaseSearch] = useState('');
   const [purchaseStatusFilter, setPurchaseStatusFilter] = useState<'all' | 'confirmed' | 'rejected'>('all');
+  const [purchaseTargetFilter, setPurchaseTargetFilter] = useState<'all' | BvCreditTarget>('all');
   const [purchasePeriodFilter, setPurchasePeriodFilter] = useState<'all' | 'this_month'>('all');
   const [purchaseScopeFilter, setPurchaseScopeFilter] = useState<'all' | 'mainid' | 'team'>('all');
-  const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
+  const [editingBvEntry, setEditingBvEntry] = useState<Purchase | null>(null);
+  const [editBvAmount, setEditBvAmount] = useState('');
+  const [editBvTarget, setEditBvTarget] = useState<BvCreditTarget>('personal');
+  const [editBvStatus, setEditBvStatus] = useState<'confirmed' | 'rejected'>('confirmed');
+  const [editBvNotes, setEditBvNotes] = useState('');
+  const [editBvError, setEditBvError] = useState<string | null>(null);
 
-  // Main ID Self-Purchase quick form state
-  const [selfProductId, setSelfProductId] = useState('');
-  const [selfQty, setSelfQty] = useState(1);
-  const [selfNotes, setSelfNotes] = useState('');
-  const [selfFeedback, setSelfFeedback] = useState<string | null>(null);
-  const [editPurchaseQty, setEditPurchaseQty] = useState(1);
-  const [editPurchaseStatus, setEditPurchaseStatus] = useState<'confirmed' | 'rejected'>('confirmed');
-  const [editPurchaseNotes, setEditPurchaseNotes] = useState('');
+  // Quick BV Entry modal
+  const [quickBvOpen, setQuickBvOpen] = useState(false);
+  const [qbMemberId, setQbMemberId] = useState('');
 
-  // Quick Admin Purchase Entry modal
-  const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
-  const [qpMemberId, setQpMemberId] = useState('');
+  // Custom App Name modal
+  const [appNameModalOpen, setAppNameModalOpen] = useState(false);
+  const [appNameInput, setAppNameInput] = useState('');
+  const [appNameMsg, setAppNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Delegated Admins form state (Super Admin only)
+  const [editingSubAdmin, setEditingSubAdmin] = useState<SubAdmin | null>(null);
+  const [subAdminUsername, setSubAdminUsername] = useState('');
+  const [subAdminDisplayName, setSubAdminDisplayName] = useState('');
+  const [subAdminPassword, setSubAdminPassword] = useState(DEFAULT_USER_PASSWORD);
+  const [subAdminScopedMemberId, setSubAdminScopedMemberId] = useState('');
+  const [subAdminAppName, setSubAdminAppName] = useState('');
+  const [subAdminMsg, setSubAdminMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Product Form state
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -249,14 +309,55 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   const [adminPassMsg, setAdminPassMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [adminPassBusy, setAdminPassBusy] = useState(false);
 
-  const rootMember = useMemo(
+  const effectiveAppName = useMemo(
     () =>
+      resolveEffectiveAppName({
+        role: session.role,
+        subAdminId: session.subAdminId,
+        subAdmins,
+        members,
+        globalAppName: settings.appName,
+      }),
+    [members, session.role, session.subAdminId, settings.appName, subAdmins]
+  );
+  const brandInitial = effectiveAppName.charAt(0).toUpperCase() || 'H';
+
+  const scopedMembers = useMemo(
+    () =>
+      isSuperAdmin
+        ? members
+        : resolveAdminScopedMembers(members, session.scopedMemberId),
+    [isSuperAdmin, members, session.scopedMemberId]
+  );
+
+  const scopedMemberIdSet = useMemo(
+    () => new Set(scopedMembers.map((m) => m.id)),
+    [scopedMembers]
+  );
+
+  const scopedPurchases = useMemo(
+    () =>
+      isSuperAdmin
+        ? purchases
+        : purchases.filter((p) => scopedMemberIdSet.has(p.memberId)),
+    [isSuperAdmin, purchases, scopedMemberIdSet]
+  );
+
+  const rootMember = useMemo(() => {
+    if (!isSuperAdmin && session.scopedMemberId) {
+      return (
+        scopedMembers.find((m) => m.id === session.scopedMemberId) ??
+        scopedMembers[0] ??
+        null
+      );
+    }
+    return (
       members.find((m) => m.id === settings.rootMemberId) ??
       members.find((m) => m.uplineId === null) ??
       members[0] ??
-      null,
-    [members, settings.rootMemberId]
-  );
+      null
+    );
+  }, [isSuperAdmin, members, scopedMembers, session.scopedMemberId, settings.rootMemberId]);
 
   const rootPayout = useMemo(
     () =>
@@ -295,15 +396,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
   const totalConfirmedBv = useMemo(
     () =>
-      purchases
+      scopedPurchases
         .filter((p) => p.status === 'confirmed')
         .reduce((sum, p) => sum + p.totalBv, 0),
-    [purchases]
+    [scopedPurchases]
   );
 
   const filteredDirectory = useMemo(
     () =>
-      filterAndPaginateMembers(members, {
+      filterAndPaginateMembers(scopedMembers, {
         searchQuery,
         rankFilter,
         rankFilterMode,
@@ -313,12 +414,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         page,
         pageSize,
       }),
-    [branchFilter, members, page, pageSize, rankFilter, rankFilterMode, searchQuery, sortDir, sortField]
+    [branchFilter, page, pageSize, rankFilter, rankFilterMode, scopedMembers, searchQuery, sortDir, sortField]
   );
 
   const fullFilteredMembersForPdf = useMemo(
     () =>
-      filterAndPaginateMembers(members, {
+      filterAndPaginateMembers(scopedMembers, {
         searchQuery,
         rankFilter,
         rankFilterMode,
@@ -328,15 +429,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         page: 1,
         pageSize: 10000,
       }).items,
-    [branchFilter, members, rankFilter, rankFilterMode, searchQuery, sortDir, sortField]
+    [branchFilter, rankFilter, rankFilterMode, scopedMembers, searchQuery, sortDir, sortField]
   );
 
   const mainIdSelfPurchases = useMemo(
     () =>
       rootMember
-        ? purchases.filter((p) => p.memberId === rootMember.id)
+        ? scopedPurchases.filter((p) => p.memberId === rootMember.id)
         : [],
-    [purchases, rootMember]
+    [rootMember, scopedPurchases]
   );
 
   const filteredPurchases = useMemo(() => {
@@ -346,11 +447,14 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       now.getUTCMonth() + 1
     ).padStart(2, '0')}`;
 
-    return purchases.filter((p) => {
+    return scopedPurchases.filter((p) => {
       if (purchaseScopeFilter === 'mainid' && p.memberId !== rootMember?.id) {
         return false;
       }
       if (purchaseScopeFilter === 'team' && p.memberId === rootMember?.id) {
+        return false;
+      }
+      if (purchaseTargetFilter !== 'all' && (p.creditTarget ?? 'personal') !== purchaseTargetFilter) {
         return false;
       }
       if (purchaseStatusFilter !== 'all' && p.status !== purchaseStatusFilter) {
@@ -360,12 +464,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         return false;
       }
       if (q) {
-        const hay = `${p.memberName} ${p.memberCode} ${p.productName} ${p.notes}`.toLowerCase();
+        const hay = `${p.memberName} ${p.memberCode} ${getBvTargetLabel(p.creditTarget)} ${p.productName} ${p.notes}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [purchasePeriodFilter, purchaseScopeFilter, purchaseSearch, purchaseStatusFilter, purchases, rootMember?.id]);
+  }, [purchasePeriodFilter, purchaseScopeFilter, purchaseSearch, purchaseStatusFilter, purchaseTargetFilter, rootMember?.id, scopedPurchases]);
 
   const handleSettlePayouts = async () => {
     const res = await onRunSettlement(cycleLabel);
@@ -380,7 +484,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
   const openAddMemberModal = (uplineId?: string, branch: BranchNumber = 1) => {
     setEditingMember(null);
-    setDefaultUplineId(uplineId || rootMember?.id || members[0]?.id || '');
+    setDefaultUplineId(uplineId || rootMember?.id || scopedMembers[0]?.id || '');
     setDefaultBranch(branch);
     setMemberModalOpen(true);
   };
@@ -390,27 +494,35 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     setMemberModalOpen(true);
   };
 
-  const openEditPurchase = (p: Purchase) => {
-    setEditingPurchase(p);
-    setEditPurchaseQty(p.quantity);
-    setEditPurchaseStatus(p.status);
-    setEditPurchaseNotes(p.notes);
+  const openEditBvEntry = (p: Purchase) => {
+    setEditingBvEntry(p);
+    setEditBvAmount(String(p.totalBv));
+    setEditBvTarget(p.creditTarget ?? 'personal');
+    setEditBvStatus(p.status);
+    setEditBvNotes(p.notes);
+    setEditBvError(null);
   };
 
-  const handleSavePurchaseEdit = async (e: React.FormEvent) => {
+  const handleSaveBvEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPurchase) return;
-    await onAdminUpdatePurchase(editingPurchase.id, {
-      quantity: editPurchaseQty,
-      status: editPurchaseStatus,
-      notes: editPurchaseNotes,
+    if (!editingBvEntry) return;
+    setEditBvError(null);
+    const res = await onAdminUpdateBvEntry(editingBvEntry.id, {
+      bv: Number(editBvAmount),
+      creditTarget: editBvTarget,
+      status: editBvStatus,
+      notes: editBvNotes,
     });
-    setEditingPurchase(null);
+    if (!res.ok) {
+      setEditBvError(res.error || 'Could not update BV entry.');
+    } else {
+      setEditingBvEntry(null);
+    }
   };
 
-  const openQuickPurchase = (memberId?: string) => {
-    setQpMemberId(memberId || rootMember?.id || members[0]?.id || '');
-    setQuickPurchaseOpen(true);
+  const openQuickBv = (memberId?: string) => {
+    setQbMemberId(memberId || rootMember?.id || scopedMembers[0]?.id || '');
+    setQuickBvOpen(true);
   };
 
   const handleProductFormSubmit = async (e: React.FormEvent) => {
@@ -458,46 +570,77 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     }
   };
 
-  const activeProducts = useMemo(
-    () => products.filter((p) => p.active),
-    [products]
-  );
-
-  const selectedSelfProduct =
-    activeProducts.find((p) => p.id === selfProductId) ?? activeProducts[0] ?? null;
-
-  const handleSelfPurchaseSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rootMember || !selectedSelfProduct) return;
-    setSelfFeedback(null);
-    const res = await onAdminLogPurchase({
-      memberId: rootMember.id,
-      productId: selectedSelfProduct.id,
-      quantity: selfQty,
-      notes: selfNotes || 'Main ID self-purchase',
-    });
-    if (res.ok) {
-      setSelfFeedback(
-        `Recorded ${selfQty} × ${selectedSelfProduct.name} (+${(
-          selectedSelfProduct.bv * selfQty
-        ).toLocaleString()} BV) on your Main ID personal purchases.`
-      );
-      setSelfQty(1);
-      setSelfNotes('');
-    }
-  };
-
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
-    { id: 'overview', label: 'Weekly BV & Payouts', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'mainid', label: 'My Main ID', icon: <UserCheck className="w-4 h-4" /> },
+    {
+      id: 'overview',
+      label: isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview',
+      icon: <LayoutDashboard className="w-4 h-4" />,
+    },
+    ...(isSuperAdmin
+      ? [{ id: 'mainid' as const, label: 'My Main ID', icon: <UserCheck className="w-4 h-4" /> }]
+      : []),
     { id: 'tree', label: 'Member Tree', icon: <GitBranch className="w-4 h-4" /> },
     { id: 'members', label: 'Members & Search', icon: <Users className="w-4 h-4" /> },
-    { id: 'purchases', label: 'Purchase Ledger', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'catalog', label: 'Products & Ranks', icon: <Package className="w-4 h-4" /> },
+    { id: 'purchases', label: 'BV Ledger', icon: <Receipt className="w-4 h-4" /> },
+    ...(isSuperAdmin
+      ? [
+          { id: 'catalog' as const, label: 'Products & Ranks', icon: <Package className="w-4 h-4" /> },
+          { id: 'admins' as const, label: 'Manage Admins', icon: <ShieldCheck className="w-4 h-4" /> },
+        ]
+      : []),
     { id: 'notices', label: 'Notice Board', icon: <Bell className="w-4 h-4" /> },
   ];
 
-  const activeNavLabel = navItems.find((n) => n.id === tab)?.label ?? 'Weekly BV & Payouts';
+  const activeNavLabel =
+    navItems.find((n) => n.id === tab)?.label ??
+    (isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview');
+
+  const resetSubAdminForm = () => {
+    setEditingSubAdmin(null);
+    setSubAdminUsername('');
+    setSubAdminDisplayName('');
+    setSubAdminPassword(DEFAULT_USER_PASSWORD);
+    setSubAdminScopedMemberId('');
+    setSubAdminAppName(settings.appName || 'Heebaws');
+    setSubAdminMsg(null);
+  };
+
+  const handleSubAdminFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubAdminMsg(null);
+    if (editingSubAdmin) {
+      const res = await onUpdateSubAdmin(editingSubAdmin.id, {
+        displayName: subAdminDisplayName,
+        password: subAdminPassword.trim() ? subAdminPassword : undefined,
+        scopedMemberId: subAdminScopedMemberId || null,
+        appName: subAdminAppName.trim() || effectiveAppName,
+      });
+      if (!res.ok) {
+        setSubAdminMsg({ ok: false, text: res.error || 'Could not update admin.' });
+      } else {
+        resetSubAdminForm();
+        setSubAdminMsg({ ok: true, text: 'Admin account updated.' });
+      }
+      return;
+    }
+
+    const res = await onAddSubAdmin({
+      username: subAdminUsername,
+      displayName: subAdminDisplayName,
+      password: subAdminPassword || DEFAULT_USER_PASSWORD,
+      scopedMemberId: subAdminScopedMemberId || null,
+      appName: subAdminAppName.trim() || settings.appName || 'Heebaws',
+    });
+    if (!res.ok) {
+      setSubAdminMsg({ ok: false, text: res.error || 'Could not create admin.' });
+    } else {
+      resetSubAdminForm();
+      setSubAdminMsg({
+        ok: true,
+        text: `Created admin account with default password "${subAdminPassword || DEFAULT_USER_PASSWORD}".`,
+      });
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -509,13 +652,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         <div>
           <div className="px-6 py-4 border-b border-slate-800 flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-sm">
-              H
+              {brandInitial}
             </div>
-            <div>
-              <p className="font-display font-bold text-base text-white leading-tight">
-                Heebaws
+            <div className="min-w-0">
+              <p className="font-display font-bold text-base text-white leading-tight truncate">
+                {effectiveAppName}
               </p>
-              <p className="text-xs text-slate-400">Admin Portal</p>
+              <p className="text-xs text-slate-400">
+                {isSuperAdmin ? 'Super Admin Portal' : 'Team Admin Portal'}
+              </p>
             </div>
           </div>
 
@@ -547,7 +692,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               {session.mode === 'cloud' ? 'Cloud Sync Active' : 'Local Workspace'}
             </p>
           </div>
-          {session.mode === 'demo' && (
+          {isSuperAdmin && session.mode === 'demo' && (
             <button
               type="button"
               onClick={onResetDemo}
@@ -556,6 +701,18 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               Reset Starter Data
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setAppNameInput(effectiveAppName);
+              setAppNameMsg(null);
+              setAppNameModalOpen(true);
+            }}
+            className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            App Name
+          </button>
           <button
             type="button"
             onClick={onOpenThemeEditor}
@@ -567,7 +724,14 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           <button
             type="button"
             onClick={() => {
-              setNextAdminUsername(authStatus.adminUsername);
+              const currentSub = session.subAdminId
+                ? subAdmins.find((s) => s.id === session.subAdminId)
+                : null;
+              setNextAdminUsername(
+                isSuperAdmin ? authStatus.adminUsername : currentSub?.username || session.displayName
+              );
+              setCurAdminPass('');
+              setNewAdminPass('');
               setAdminPassMsg(null);
               setAdminPassModalOpen(true);
             }}
@@ -590,10 +754,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       {/* Mobile Drawer Navigation */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-64 bg-slate-900 text-slate-100 h-full p-4 flex flex-col justify-between">
+          <div className="w-64 bg-slate-900 text-slate-100 h-full p-4 flex flex-col justify-between overflow-y-auto">
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                <span className="font-display font-bold text-white">Heebaws Admin</span>
+                <span className="font-display font-bold text-white truncate">
+                  {effectiveAppName}
+                </span>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -625,6 +791,31 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               </nav>
             </div>
             <div className="space-y-1 border-t border-slate-800 pt-3">
+              {isSuperAdmin && session.mode === 'demo' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onResetDemo();
+                  }}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white text-left"
+                >
+                  Reset Starter Data
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setAppNameInput(effectiveAppName);
+                  setAppNameMsg(null);
+                  setAppNameModalOpen(true);
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-2"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                App Name
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -639,8 +830,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => {
+                  const currentSub = session.subAdminId
+                    ? subAdmins.find((s) => s.id === session.subAdminId)
+                    : null;
                   setMobileMenuOpen(false);
-                  setNextAdminUsername(authStatus.adminUsername);
+                  setNextAdminUsername(
+                    isSuperAdmin ? authStatus.adminUsername : currentSub?.username || session.displayName
+                  );
+                  setCurAdminPass('');
+                  setNewAdminPass('');
                   setAdminPassMsg(null);
                   setAdminPassModalOpen(true);
                 }}
@@ -682,7 +880,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </button>
             <div className="min-w-0">
               <p className="text-xs text-slate-500 truncate">
-                Admin / {activeNavLabel}
+                {isSuperAdmin ? 'Super Admin' : 'Admin'} / {activeNavLabel}
               </p>
               <h1 className="text-base font-semibold text-slate-900 truncate">
                 {activeNavLabel}
@@ -701,12 +899,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </button>
             <button
               type="button"
-              onClick={() => openQuickPurchase()}
+              onClick={() => openQuickBv()}
               className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
-              <ShoppingBag className="w-3.5 h-3.5 text-emerald-700" />
-              <span className="sm:hidden">Product</span>
-              <span className="hidden sm:inline">Record Purchase</span>
+              <PlusCircle className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Add BV</span>
             </button>
             <button
               type="button"
@@ -721,7 +918,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-6 max-w-7xl w-full mx-auto space-y-6">
-          {session.mode === 'cloud' && cloudEmpty && (
+          {isSuperAdmin && session.mode === 'cloud' && cloudEmpty && (
             <div className="bg-white border border-emerald-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -742,21 +939,21 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
-          {/* OVERVIEW & WEEKLY BV PAYOUTS TAB */}
-          {tab === 'overview' && (
+          {/* OVERVIEW TAB (Super Admin: Weekly BV & Payouts | Delegated Admin: Team BV Overview) */}
+          {tab === 'overview' && isSuperAdmin && (
             <div className="space-y-6">
               {/* 4-column KPI strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-500">Main ID Self-Purchases</p>
+                    <p className="text-xs text-slate-500">Main ID Personal BV</p>
                     <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                     {(rootMember?.personalBv ?? 0).toLocaleString()} BV
                   </p>
                   <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} personal order(s) · Separate from B1/B2
+                    {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} Main ID entry(ies) · Separate from B1/B2
                   </p>
                 </div>
 
@@ -809,15 +1006,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <button
                   type="button"
-                  onClick={() => openQuickPurchase()}
+                  onClick={() => openQuickBv()}
                   className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
                 >
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                    <ShoppingBag className="w-4 h-4" />
+                    <PlusCircle className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Add Product</p>
-                    <p className="text-[11px] text-slate-500 truncate">Credit &amp; roll up BV</p>
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add BV</p>
+                    <p className="text-[11px] text-slate-500 truncate">Credit B1, Main ID, or B2</p>
                   </div>
                 </button>
                 <button
@@ -843,7 +1040,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900 truncate">Member Tree</p>
-                    <p className="text-[11px] text-slate-500 truncate">{members.length} members</p>
+                    <p className="text-[11px] text-slate-500 truncate">{scopedMembers.length} members</p>
                   </div>
                 </button>
                 <button
@@ -909,7 +1106,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
                 {eligibleForPayout.length === 0 ? (
                   <p className="text-sm text-slate-500 py-4">
-                    All currently matched branch BVs have been settled. New purchases will populate the next cycle automatically.
+                    All currently matched branch BVs have been settled. New BV entries will populate the next cycle automatically.
                   </p>
                 ) : (
                   <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1010,8 +1207,122 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
-          {/* MY MAIN ID (SELF-PURCHASES & PERSONAL BRANCHES) TAB */}
-          {tab === 'mainid' && rootMember && (
+          {tab === 'overview' && !isSuperAdmin && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Team Scope</p>
+                    <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
+                  <p className="mt-1.5 text-xl font-bold text-slate-900 truncate">
+                    {rootMember ? rootMember.name : 'Full Network'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {rootMember ? `${rootMember.memberCode} · ` : ''}
+                    {scopedMembers.length} member(s)
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 1 Total BV</p>
+                    <ArrowDownLeft className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {(rootMember?.branch1TotalBv ?? 0).toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    Active: {(rootMember?.branch1ActiveBv ?? 0).toLocaleString()} BV
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Branch 2 Total BV</p>
+                    <ArrowDownRight className="w-4 h-4 text-indigo-700 shrink-0" />
+                  </div>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {(rootMember?.branch2TotalBv ?? 0).toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    Active: {(rootMember?.branch2ActiveBv ?? 0).toLocaleString()} BV
+                  </p>
+                </div>
+
+                <div className="bg-white border border-emerald-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-emerald-800">Confirmed Team BV</p>
+                    <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
+                  </div>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
+                    {totalConfirmedBv.toLocaleString()} BV
+                  </p>
+                  <p className="mt-1 text-xs text-emerald-700 tabular-nums">
+                    {scopedPurchases.filter((p) => p.status === 'confirmed').length} confirmed BV entries
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => openQuickBv()}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <PlusCircle className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add BV</p>
+                    <p className="text-[11px] text-slate-500 truncate">Credit B1, Main ID, or B2</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddMemberModal()}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add Member</p>
+                    <p className="text-[11px] text-slate-500 truncate">Place on B1 or B2</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('tree')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <GitBranch className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Member Tree</p>
+                    <p className="text-[11px] text-slate-500 truncate">{scopedMembers.length} members</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('purchases')}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <Receipt className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">BV Ledger</p>
+                    <p className="text-[11px] text-slate-500 truncate">{scopedPurchases.length} entries to review</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* MY MAIN ID (PERSONAL BV & BRANCHES) TAB */}
+          {tab === 'mainid' && isSuperAdmin && rootMember && (
             <div className="space-y-6">
               <div className="grid lg:grid-cols-12 gap-6">
                 <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
@@ -1024,19 +1335,19 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                         {rootMember.name}
                       </h2>
                       <p className="text-xs text-slate-600 mt-1">
-                        Your Main ID tracks products purchased for yourself separately from your Branch 1 and Branch 2 team sales ({members.length} total network members, {totalConfirmedBv.toLocaleString()} total network BV).
+                        Your Main ID tracks personal BV separately from your Branch 1 and Branch 2 volume ({members.length} total network members, {totalConfirmedBv.toLocaleString()} total network BV).
                       </p>
                     </div>
                   </div>
 
                   <div className="grid sm:grid-cols-3 gap-6 py-4 border-y border-slate-200 sm:divide-x sm:divide-slate-200">
                     <div>
-                      <p className="text-xs text-slate-500">Purchased For Me</p>
+                      <p className="text-xs text-slate-500">Main ID Personal BV</p>
                       <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                         {rootMember.personalBv.toLocaleString()} BV
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} personal order(s)
+                        {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} BV entry(ies)
                       </p>
                     </div>
                     <div className="sm:pl-6">
@@ -1076,101 +1387,32 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
                 <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                   <div className="flex items-center gap-2">
-                    <ShoppingBag className="w-4 h-4 text-emerald-700" />
+                    <PlusCircle className="w-4 h-4 text-emerald-700" />
                     <h2 className="text-base font-semibold text-slate-900">
-                      Log Self-Purchase on Main ID
+                      Add BV on Main ID
                     </h2>
                   </div>
-                  <p className="text-xs text-slate-600">
-                    Purchases here are recorded under your Main ID ({rootMember.memberCode}) for your personal purchases only—they do not add to Branch 1 or Branch 2 team volume.
-                  </p>
-
-                  {selfFeedback && (
-                    <div
-                      role="status"
-                      className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900"
-                    >
-                      {selfFeedback}
-                    </div>
-                  )}
-
-                  <form onSubmit={handleSelfPurchaseSubmit} className="space-y-3">
-                    <div>
-                      <label
-                        htmlFor="main-self-product"
-                        className="block text-xs font-medium text-slate-700 mb-1"
-                      >
-                        Product
-                      </label>
-                      <select
-                        id="main-self-product"
-                        value={selectedSelfProduct?.id || ''}
-                        onChange={(e) => setSelfProductId(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      >
-                        {activeProducts.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} — {p.bv} BV ({settings.currencySymbol}
-                            {p.price.toLocaleString()})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <label
-                          htmlFor="main-self-qty"
-                          className="block text-xs font-medium text-slate-700 mb-1"
-                        >
-                          Qty
-                        </label>
-                        <input
-                          id="main-self-qty"
-                          type="number"
-                          min={1}
-                          value={selfQty}
-                          onChange={(e) => setSelfQty(Math.max(1, Number(e.target.value)))}
-                          className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                        />
-                      </div>
-                      <div className="col-span-2">
-                        <label
-                          htmlFor="main-self-notes"
-                          className="block text-xs font-medium text-slate-700 mb-1"
-                        >
-                          Note
-                        </label>
-                        <input
-                          id="main-self-notes"
-                          type="text"
-                          value={selfNotes}
-                          onChange={(e) => setSelfNotes(e.target.value)}
-                          placeholder="Personal use / stock"
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                        />
-                      </div>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={!selectedSelfProduct}
-                      className="w-full py-2 px-4 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-                    >
-                      Add to My Main ID (+
-                      {((selectedSelfProduct?.bv ?? 0) * selfQty).toLocaleString()} BV)
-                    </button>
-                  </form>
+                  <BvEntryBuilderForm
+                    members={[rootMember]}
+                    selectedMemberId={rootMember.id}
+                    onChangeMemberId={() => undefined}
+                    initialTarget="personal"
+                    selfMemberId={rootMember.id}
+                    onSubmit={onAdminLogBvEntry}
+                    submitLabel="Add BV"
+                  />
                 </section>
               </div>
 
               <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                   <h2 className="text-base font-semibold text-slate-900">
-                    Things Purchased For Me ({mainIdSelfPurchases.length})
+                    Main ID BV Entries ({mainIdSelfPurchases.length})
                   </h2>
                 </div>
                 {mainIdSelfPurchases.length === 0 ? (
                   <p className="p-8 text-center text-sm text-slate-500">
-                    No personal purchases recorded on your Main ID yet.
+                    No BV entries recorded on your Main ID yet.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1178,32 +1420,24 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                         <tr>
                           <th className="py-3 px-4 font-medium">Date</th>
-                          <th className="py-3 px-4 font-medium">Product</th>
-                          <th className="py-3 px-4 font-medium text-right">Qty</th>
-                          <th className="py-3 px-4 font-medium text-right">Personal BV</th>
-                          <th className="py-3 px-4 font-medium text-right">Price</th>
+                          <th className="py-3 px-4 font-medium">Credited To</th>
+                          <th className="py-3 px-4 font-medium text-right">BV</th>
                           <th className="py-3 px-4 font-medium">Note</th>
                           <th className="py-3 px-4 font-medium">Status</th>
+                          <th className="py-3 px-4 font-medium text-right">Manage</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
                         {mainIdSelfPurchases.map((p) => (
                           <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 text-slate-600">
+                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                               {new Date(p.createdAt).toLocaleDateString()}
                             </td>
                             <td className="py-3 px-4 font-medium text-slate-900">
-                              {p.productName}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums">
-                              {p.quantity}
+                              {getBvTargetLabel(p.creditTarget)}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                              {p.totalBv.toLocaleString()} BV
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums">
-                              {settings.currencySymbol}
-                              {p.totalPrice.toLocaleString()}
+                              +{p.totalBv.toLocaleString()} BV
                             </td>
                             <td className="py-3 px-4 text-slate-600">{p.notes || '—'}</td>
                             <td className="py-3 px-4">
@@ -1216,6 +1450,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                               >
                                 {p.status === 'confirmed' ? 'Confirmed' : 'Rejected'}
                               </span>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => openEditBvEntry(p)}
+                                className="text-emerald-700 hover:underline font-medium"
+                              >
+                                Edit / Reject
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -1230,11 +1473,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           {/* MEMBER TREE TAB */}
           {tab === 'tree' && (
             <BinaryTreeView
-              allMembers={members}
-              initialRootId={rootMember?.id || members[0]?.id || ''}
+              allMembers={scopedMembers}
+              initialRootId={rootMember?.id || scopedMembers[0]?.id || ''}
               onSelectProfile={(m) => setProfileMemberId(m.id)}
               onAddUnderMember={(uplineId, branch) => openAddMemberModal(uplineId, branch)}
-              onAddProductForMember={(m) => openQuickPurchase(m.id)}
+              onAddBvForMember={(m) => openQuickBv(m.id)}
             />
           )}
 
@@ -1297,7 +1540,13 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                             ? 'All Ranks'
                             : `Rank ${rankFilter}${rankFilterMode === 'minimum' ? '+' : ' exact'}`;
                         const summary = `${searchQuery ? `Query "${searchQuery}" · ` : ''}${rankLabel}`;
-                        exportMembersDirectoryPdf(fullFilteredMembersForPdf, summary, settings);
+                        exportMembersDirectoryPdf(
+                          fullFilteredMembersForPdf,
+                          summary,
+                          settings,
+                          isSuperAdmin,
+                          effectiveAppName
+                        );
                       }}
                       className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
                     >
@@ -1436,13 +1685,13 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
               {memberViewMode === 'tree' ? (
                 <BinaryTreeView
-                  allMembers={members}
-                  initialRootId={rootMember?.id || members[0]?.id || ''}
+                  allMembers={scopedMembers}
+                  initialRootId={rootMember?.id || scopedMembers[0]?.id || ''}
                   onSelectProfile={(m) => setProfileMemberId(m.id)}
                   onAddUnderMember={(uplineId, branch) =>
                     openAddMemberModal(uplineId, branch)
                   }
-                  onAddProductForMember={(m) => openQuickPurchase(m.id)}
+                  onAddBvForMember={(m) => openQuickBv(m.id)}
                 />
               ) : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1529,12 +1778,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                   <div className="inline-flex items-center gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => openQuickPurchase(m.id)}
-                                      aria-label={`Add product for ${m.name}`}
+                                      onClick={() => openQuickBv(m.id)}
+                                      aria-label={`Add BV for ${m.name}`}
                                       className="px-2 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
                                     >
-                                      <ShoppingBag className="w-3 h-3" />
-                                      Product
+                                      <PlusCircle className="w-3 h-3" />
+                                      Add BV
                                     </button>
                                     <button
                                       type="button"
@@ -1587,7 +1836,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
-          {/* PURCHASES LEDGER TAB */}
+          {/* BV LEDGER TAB */}
           {tab === 'purchases' && (
             <div className="space-y-5">
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
@@ -1596,7 +1845,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     {([
                       { id: 'all', label: 'All Entries' },
                       { id: 'mainid', label: 'Main ID (Self)' },
-                      { id: 'team', label: 'Team Purchases' },
+                      { id: 'team', label: 'Team BV' },
                     ] as const).map((item) => (
                       <button
                         key={item.id}
@@ -1616,13 +1865,26 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      aria-label="Search purchases"
+                      aria-label="Search BV ledger"
                       value={purchaseSearch}
                       onChange={(e) => setPurchaseSearch(e.target.value)}
-                      placeholder="Filter by member, ID, or product..."
+                      placeholder="Filter by member, ID, branch, or note..."
                       className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
                     />
                   </div>
+                  <select
+                    aria-label="Filter by branch target"
+                    value={purchaseTargetFilter}
+                    onChange={(e) =>
+                      setPurchaseTargetFilter(e.target.value as 'all' | BvCreditTarget)
+                    }
+                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="all">All Targets</option>
+                    <option value="branch1">Branch 1</option>
+                    <option value="personal">Main ID (Personal)</option>
+                    <option value="branch2">Branch 2</option>
+                  </select>
                   <select
                     aria-label="Filter by status"
                     value={purchaseStatusFilter}
@@ -1653,8 +1915,9 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   onClick={() =>
                     exportPurchasesReportPdf(
                       filteredPurchases,
-                      purchasePeriodFilter === 'this_month' ? 'This Month BV' : 'All Entries',
-                      settings
+                      purchasePeriodFilter === 'this_month' ? 'This Month BV' : 'All BV Entries',
+                      settings,
+                      effectiveAppName
                     )
                   }
                   className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
@@ -1667,7 +1930,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 {filteredPurchases.length === 0 ? (
                   <p className="p-10 text-center text-sm text-slate-500">
-                    No purchase entries match your filters.
+                    No BV entries match your filters.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1676,10 +1939,9 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                         <tr>
                           <th className="py-3 px-4 font-medium">Date</th>
                           <th className="py-3 px-4 font-medium">Member</th>
-                          <th className="py-3 px-4 font-medium">Product</th>
-                          <th className="py-3 px-4 font-medium text-right">Qty</th>
-                          <th className="py-3 px-4 font-medium text-right">Total BV</th>
-                          <th className="py-3 px-4 font-medium text-right">Price</th>
+                          <th className="py-3 px-4 font-medium">Credited To</th>
+                          <th className="py-3 px-4 font-medium text-right">BV</th>
+                          <th className="py-3 px-4 font-medium">Note</th>
                           <th className="py-3 px-4 font-medium">Status</th>
                           <th className="py-3 px-4 font-medium text-right">Manage</th>
                         </tr>
@@ -1698,17 +1960,13 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                 {p.memberName}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-slate-800">{p.productName}</td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums">
-                              {p.quantity}
+                            <td className="py-3 px-4 text-slate-800 font-medium">
+                              {getBvTargetLabel(p.creditTarget)}
                             </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                              {p.totalBv.toLocaleString()} BV
+                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                              +{p.totalBv.toLocaleString()} BV
                             </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                              {settings.currencySymbol}
-                              {p.totalPrice.toLocaleString()}
-                            </td>
+                            <td className="py-3 px-4 text-slate-600">{p.notes || '—'}</td>
                             <td className="py-3 px-4">
                               <span
                                 className={
@@ -1723,7 +1981,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                             <td className="py-3 px-4 text-right">
                               <button
                                 type="button"
-                                onClick={() => openEditPurchase(p)}
+                                onClick={() => openEditBvEntry(p)}
                                 className="text-emerald-700 hover:underline font-medium"
                               >
                                 Edit / Reject
@@ -1739,17 +1997,17 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
-          {/* PRODUCTS & RANKS TAB */}
-          {tab === 'catalog' && (
+          {/* PRODUCTS & RANKS TAB (Super Admin Only) */}
+          {tab === 'catalog' && isSuperAdmin && (
             <div className="grid lg:grid-cols-12 gap-6">
               {/* Products Management */}
               <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
-                    Products &amp; Fixed BV Values
+                    Products &amp; Catalog Reference
                   </h2>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Members select from these products when logging purchases—BV calculates automatically.
+                    Super Admin catalog items and BV reference values. Operational entries across the workspace log BV directly.
                   </p>
                 </div>
 
@@ -2184,6 +2442,226 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
+          {/* MANAGE ADMINS TAB (Super Admin Only) */}
+          {tab === 'admins' && isSuperAdmin && (
+            <div className="grid lg:grid-cols-12 gap-6">
+              <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {editingSubAdmin ? `Edit Admin: ${editingSubAdmin.username}` : 'Add Delegated Admin'}
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Delegated admins can manage their scoped team tree, add BV, review BV Ledger entries, and rename their team app branding. Weekly Payouts, Products &amp; Ranks, Manage Admins, and Reset Starter Data stay exclusive to Super Admin.
+                </p>
+
+                {subAdminMsg && (
+                  <div
+                    role="status"
+                    className={`p-3 rounded-lg text-xs border ${
+                      subAdminMsg.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                  >
+                    {subAdminMsg.text}
+                  </div>
+                )}
+
+                <form onSubmit={handleSubAdminFormSubmit} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="subadmin-username"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Admin Username
+                    </label>
+                    <input
+                      id="subadmin-username"
+                      type="text"
+                      value={subAdminUsername}
+                      onChange={(e) => setSubAdminUsername(e.target.value)}
+                      disabled={Boolean(editingSubAdmin)}
+                      placeholder="e.g. teamlead1"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg disabled:bg-slate-100"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="subadmin-display"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Display Name
+                    </label>
+                    <input
+                      id="subadmin-display"
+                      type="text"
+                      value={subAdminDisplayName}
+                      onChange={(e) => setSubAdminDisplayName(e.target.value)}
+                      placeholder="e.g. Amina Admin"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="subadmin-password"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      {editingSubAdmin ? 'Reset Password (optional)' : 'Password (default BTEAM 2015)'}
+                    </label>
+                    <input
+                      id="subadmin-password"
+                      type="text"
+                      value={subAdminPassword}
+                      onChange={(e) => setSubAdminPassword(e.target.value)}
+                      placeholder={DEFAULT_USER_PASSWORD}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                      required={!editingSubAdmin}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="subadmin-scope"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Scoped Team Leader (Optional)
+                    </label>
+                    <select
+                      id="subadmin-scope"
+                      value={subAdminScopedMemberId}
+                      onChange={(e) => setSubAdminScopedMemberId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="">Full Network (All Members)</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.memberCode} · {m.name} ({m.teamName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="subadmin-appname"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Custom App Name for Team
+                    </label>
+                    <input
+                      id="subadmin-appname"
+                      type="text"
+                      value={subAdminAppName}
+                      onChange={(e) => setSubAdminAppName(e.target.value)}
+                      placeholder={settings.appName || 'Heebaws'}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+
+                  <div className="pt-2 flex justify-end gap-2">
+                    {editingSubAdmin && (
+                      <button
+                        type="button"
+                        onClick={resetSubAdminForm}
+                        className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                    >
+                      {editingSubAdmin ? 'Save Admin' : 'Create Admin'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Delegated Admins ({subAdmins.length})
+                  </h2>
+                </div>
+                {subAdmins.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    No delegated admins created yet. Use the form on the left to add one.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                          <th className="py-3 px-4 font-medium">Username</th>
+                          <th className="py-3 px-4 font-medium">Name</th>
+                          <th className="py-3 px-4 font-medium">Team Scope</th>
+                          <th className="py-3 px-4 font-medium">App Name</th>
+                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {subAdmins.map((sa) => {
+                          const scopedRoot = sa.scopedMemberId
+                            ? memberMap.get(sa.scopedMemberId)
+                            : null;
+                          return (
+                            <tr key={sa.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-4 font-mono font-semibold text-emerald-700">
+                                {sa.username}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-900">
+                                {sa.displayName}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600">
+                                {scopedRoot
+                                  ? `${scopedRoot.memberCode} · ${scopedRoot.name}`
+                                  : 'Full Network'}
+                              </td>
+                              <td className="py-3 px-4 text-slate-700">{sa.appName}</td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  aria-label={`Edit admin ${sa.username}`}
+                                  onClick={() => {
+                                    setEditingSubAdmin(sa);
+                                    setSubAdminUsername(sa.username);
+                                    setSubAdminDisplayName(sa.displayName);
+                                    setSubAdminPassword('');
+                                    setSubAdminScopedMemberId(sa.scopedMemberId || '');
+                                    setSubAdminAppName(sa.appName);
+                                    setSubAdminMsg(null);
+                                  }}
+                                  className="p-1.5 text-slate-500 hover:text-slate-900"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Delete admin ${sa.username}`}
+                                  onClick={() => onDeleteSubAdmin(sa.id)}
+                                  className="p-1.5 text-slate-500 hover:text-red-600"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
           {/* NOTICE BOARD TAB */}
           {tab === 'notices' && (
             <NoticeBoardView
@@ -2199,20 +2677,21 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       {/* Member Profile Slide-Over */}
       <MemberProfileDrawer
         member={profileMember}
-        allMembers={members}
-        purchases={purchases}
+        allMembers={scopedMembers}
+        purchases={scopedPurchases}
         settings={settings}
         canEdit={true}
-        showPayouts={true}
+        showPayouts={isSuperAdmin}
+        appName={effectiveAppName}
         onClose={() => setProfileMemberId(null)}
         onSelectMember={(m) => setProfileMemberId(m.id)}
         onEditMember={(m) => {
           setProfileMemberId(null);
           openEditMemberModal(m);
         }}
-        onAddProduct={(m) => {
+        onAddBv={(m) => {
           setProfileMemberId(null);
-          openQuickPurchase(m.id);
+          openQuickBv(m.id);
         }}
       />
 
@@ -2220,7 +2699,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       <MemberFormModal
         open={memberModalOpen}
         editingMember={editingMember}
-        availableUplines={members}
+        availableUplines={scopedMembers}
         defaultUplineId={defaultUplineId}
         defaultBranch={defaultBranch}
         rankRules={rankRules}
@@ -2230,84 +2709,112 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         onSubmitEdit={onUpdateMember}
       />
 
-      {/* Edit / Reject Purchase Modal */}
-      {editingPurchase && (
+      {/* Edit / Reject BV Entry Modal */}
+      {editingBvEntry && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Manage Purchase Entry"
+          aria-label="Manage BV Entry"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
-                Edit or Reject Purchase
+                Edit or Reject BV Entry
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingPurchase(null)}
-                aria-label="Close purchase modal"
+                onClick={() => setEditingBvEntry(null)}
+                aria-label="Close BV modal"
                 className="p-1.5 text-slate-500 hover:text-slate-900"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSavePurchaseEdit} className="p-6 space-y-4">
+            <form onSubmit={handleSaveBvEdit} className="p-6 space-y-4">
               <p className="text-xs text-slate-600">
-                {editingPurchase.memberCode} · {editingPurchase.memberName} —{' '}
-                <strong>{editingPurchase.productName}</strong> ({editingPurchase.unitBv} BV/unit)
+                {editingBvEntry.memberCode} · {editingBvEntry.memberName}
               </p>
+
+              {editBvError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg text-xs border bg-red-50 border-red-200 text-red-700"
+                >
+                  {editBvError}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label
-                    htmlFor="edit-pur-qty"
+                    htmlFor="edit-bv-amount"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    Quantity
+                    BV Amount
                   </label>
                   <input
-                    id="edit-pur-qty"
+                    id="edit-bv-amount"
                     type="number"
                     min={1}
-                    value={editPurchaseQty}
-                    onChange={(e) => setEditPurchaseQty(Math.max(1, Number(e.target.value)))}
+                    value={editBvAmount}
+                    onChange={(e) => setEditBvAmount(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    required
                   />
                 </div>
                 <div>
                   <label
-                    htmlFor="edit-pur-status"
+                    htmlFor="edit-bv-target"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    Status
+                    Credit To
                   </label>
                   <select
-                    id="edit-pur-status"
-                    value={editPurchaseStatus}
-                    onChange={(e) =>
-                      setEditPurchaseStatus(e.target.value as 'confirmed' | 'rejected')
-                    }
+                    id="edit-bv-target"
+                    value={editBvTarget}
+                    onChange={(e) => setEditBvTarget(e.target.value as BvCreditTarget)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   >
-                    <option value="confirmed">Confirmed</option>
-                    <option value="rejected">Rejected (Reverse BV)</option>
+                    <option value="branch1">Branch 1</option>
+                    <option value="personal">Main ID (Personal)</option>
+                    <option value="branch2">Branch 2</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label
-                  htmlFor="edit-pur-notes"
+                  htmlFor="edit-bv-status"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Status
+                </label>
+                <select
+                  id="edit-bv-status"
+                  value={editBvStatus}
+                  onChange={(e) =>
+                    setEditBvStatus(e.target.value as 'confirmed' | 'rejected')
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="confirmed">Confirmed</option>
+                  <option value="rejected">Rejected (Reverse BV)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-bv-notes"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
                   Admin Note
                 </label>
                 <input
-                  id="edit-pur-notes"
+                  id="edit-bv-notes"
                   type="text"
-                  value={editPurchaseNotes}
-                  onChange={(e) => setEditPurchaseNotes(e.target.value)}
+                  value={editBvNotes}
+                  onChange={(e) => setEditBvNotes(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
@@ -2315,7 +2822,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingPurchase(null)}
+                  onClick={() => setEditingBvEntry(null)}
                   className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
                 >
                   Cancel
@@ -2332,60 +2839,193 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         </div>
       )}
 
-      {/* Quick Record Purchase Modal (Admin) */}
-      <QuickPurchaseModal
-        open={quickPurchaseOpen}
-        members={members}
-        initialMemberId={qpMemberId || rootMember?.id || members[0]?.id || ''}
+      {/* Quick Add BV Modal (Admin) */}
+      <QuickBvModal
+        open={quickBvOpen}
+        members={scopedMembers}
+        initialMemberId={qbMemberId || rootMember?.id || scopedMembers[0]?.id || ''}
         selfMemberId={rootMember?.id ?? null}
-        products={products}
-        settings={settings}
-        title="Record Product Purchase"
-        onClose={() => setQuickPurchaseOpen(false)}
-        onSubmit={onAdminLogPurchase}
+        title="Add BV"
+        onClose={() => setQuickBvOpen(false)}
+        onSubmit={onAdminLogBvEntry}
       />
 
       {/* Mobile Bottom Navigation */}
       <MobileBottomNav
-        items={[
-          {
-            id: 'overview',
-            label: 'Payouts',
-            icon: <LayoutDashboard className="w-4 h-4" />,
-            active: tab === 'overview',
-            onClick: () => setTab('overview'),
-          },
-          {
-            id: 'tree',
-            label: 'Tree',
-            icon: <GitBranch className="w-4 h-4" />,
-            active: tab === 'tree',
-            onClick: () => setTab('tree'),
-          },
-          {
-            id: 'add-product',
-            label: 'Product',
-            icon: <ShoppingBag className="w-4 h-4" />,
-            active: quickPurchaseOpen,
-            primary: true,
-            onClick: () => openQuickPurchase(),
-          },
-          {
-            id: 'members',
-            label: 'Members',
-            icon: <Users className="w-4 h-4" />,
-            active: tab === 'members',
-            onClick: () => setTab('members'),
-          },
-          {
-            id: 'more',
-            label: 'More',
-            icon: <Menu className="w-4 h-4" />,
-            active: mobileMenuOpen || tab === 'mainid' || tab === 'purchases' || tab === 'catalog' || tab === 'notices',
-            onClick: () => setMobileMenuOpen(true),
-          },
-        ]}
+        items={
+          isSuperAdmin
+            ? [
+                {
+                  id: 'overview',
+                  label: 'Payouts',
+                  icon: <LayoutDashboard className="w-4 h-4" />,
+                  active: tab === 'overview',
+                  onClick: () => setTab('overview'),
+                },
+                {
+                  id: 'tree',
+                  label: 'Tree',
+                  icon: <GitBranch className="w-4 h-4" />,
+                  active: tab === 'tree',
+                  onClick: () => setTab('tree'),
+                },
+                {
+                  id: 'add-bv',
+                  label: 'Add BV',
+                  icon: <PlusCircle className="w-4 h-4" />,
+                  active: quickBvOpen,
+                  primary: true,
+                  onClick: () => openQuickBv(),
+                },
+                {
+                  id: 'members',
+                  label: 'Members',
+                  icon: <Users className="w-4 h-4" />,
+                  active: tab === 'members',
+                  onClick: () => setTab('members'),
+                },
+                {
+                  id: 'more',
+                  label: 'More',
+                  icon: <Menu className="w-4 h-4" />,
+                  active:
+                    mobileMenuOpen ||
+                    tab === 'mainid' ||
+                    tab === 'purchases' ||
+                    tab === 'catalog' ||
+                    tab === 'admins' ||
+                    tab === 'notices',
+                  onClick: () => setMobileMenuOpen(true),
+                },
+              ]
+            : [
+                {
+                  id: 'overview',
+                  label: 'Overview',
+                  icon: <LayoutDashboard className="w-4 h-4" />,
+                  active: tab === 'overview',
+                  onClick: () => setTab('overview'),
+                },
+                {
+                  id: 'tree',
+                  label: 'Tree',
+                  icon: <GitBranch className="w-4 h-4" />,
+                  active: tab === 'tree',
+                  onClick: () => setTab('tree'),
+                },
+                {
+                  id: 'add-bv',
+                  label: 'Add BV',
+                  icon: <PlusCircle className="w-4 h-4" />,
+                  active: quickBvOpen,
+                  primary: true,
+                  onClick: () => openQuickBv(),
+                },
+                {
+                  id: 'purchases',
+                  label: 'BV Ledger',
+                  icon: <Receipt className="w-4 h-4" />,
+                  active: tab === 'purchases',
+                  onClick: () => setTab('purchases'),
+                },
+                {
+                  id: 'more',
+                  label: 'More',
+                  icon: <Menu className="w-4 h-4" />,
+                  active: mobileMenuOpen || tab === 'members' || tab === 'notices',
+                  onClick: () => setMobileMenuOpen(true),
+                },
+              ]
+        }
       />
+
+      {/* Custom App Name Modal */}
+      {appNameModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Customize App Name"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                Customize App Name
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAppNameModalOpen(false)}
+                aria-label="Close app name modal"
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAppNameMsg(null);
+                const res = await onUpdateAppName(appNameInput);
+                if (res.ok) {
+                  setAppNameMsg({ ok: true, text: 'App name updated for your team.' });
+                } else {
+                  setAppNameMsg({ ok: false, text: res.error || 'Could not update app name.' });
+                }
+              }}
+              className="p-6 space-y-4"
+            >
+              <p className="text-xs text-slate-600">
+                This brand name appears in the portal header and reports for {isSuperAdmin ? 'the entire network' : 'your scoped team members'}.
+              </p>
+              {appNameMsg && (
+                <div
+                  role="alert"
+                  className={`p-3 rounded-lg text-xs border ${
+                    appNameMsg.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {appNameMsg.text}
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="custom-app-name-input"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  App Name
+                </label>
+                <input
+                  id="custom-app-name-input"
+                  type="text"
+                  minLength={2}
+                  maxLength={60}
+                  value={appNameInput}
+                  onChange={(e) => setAppNameInput(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAppNameModalOpen(false)}
+                  className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                >
+                  Save App Name
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Change Admin Password Modal */}
       {adminPassModalOpen && (
@@ -2398,7 +3038,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
-                Change Admin Login
+                {isSuperAdmin ? 'Change Super Admin Login' : 'Change Password'}
               </h3>
               <button
                 type="button"
@@ -2415,17 +3055,32 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 setAdminPassMsg(null);
                 setAdminPassBusy(true);
                 try {
-                  const res = await onChangeAdminPassword(
-                    curAdminPass,
-                    newAdminPass,
-                    nextAdminUsername || undefined
-                  );
-                  if (res.ok) {
-                    setCurAdminPass('');
-                    setNewAdminPass('');
-                    setAdminPassMsg({ ok: true, text: 'Admin username & password updated.' });
-                  } else {
-                    setAdminPassMsg({ ok: false, text: res.error || 'Could not update password.' });
+                  if (isSuperAdmin) {
+                    const res = await onChangeAdminPassword(
+                      curAdminPass,
+                      newAdminPass,
+                      nextAdminUsername || undefined
+                    );
+                    if (res.ok) {
+                      setCurAdminPass('');
+                      setNewAdminPass('');
+                      setAdminPassMsg({ ok: true, text: 'Admin username & password updated.' });
+                    } else {
+                      setAdminPassMsg({ ok: false, text: res.error || 'Could not update password.' });
+                    }
+                  } else if (session.subAdminId) {
+                    const res = await onChangeSubAdminPassword(
+                      session.subAdminId,
+                      curAdminPass,
+                      newAdminPass
+                    );
+                    if (res.ok) {
+                      setCurAdminPass('');
+                      setNewAdminPass('');
+                      setAdminPassMsg({ ok: true, text: 'Password updated successfully.' });
+                    } else {
+                      setAdminPassMsg({ ok: false, text: res.error || 'Could not update password.' });
+                    }
                   }
                 } finally {
                   setAdminPassBusy(false);
@@ -2446,22 +3101,31 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </div>
               )}
 
-              <div>
-                <label
-                  htmlFor="modal-admin-username"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Admin Username
-                </label>
-                <input
-                  id="modal-admin-username"
-                  type="text"
-                  value={nextAdminUsername}
-                  onChange={(e) => setNextAdminUsername(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                  required
-                />
-              </div>
+              {isSuperAdmin ? (
+                <div>
+                  <label
+                    htmlFor="modal-admin-username"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Admin Username
+                  </label>
+                  <input
+                    id="modal-admin-username"
+                    type="text"
+                    value={nextAdminUsername}
+                    onChange={(e) => setNextAdminUsername(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    required
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-slate-600">
+                  Signed in as{' '}
+                  <strong className="text-slate-900">
+                    {nextAdminUsername || session.displayName}
+                  </strong>
+                </p>
+              )}
 
               <div>
                 <label
@@ -2486,12 +3150,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   htmlFor="modal-admin-new-pass"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  New Password (6+ characters)
+                  New Password ({isSuperAdmin ? '6+' : '4+'} characters)
                 </label>
                 <input
                   id="modal-admin-new-pass"
                   type="password"
-                  minLength={6}
+                  minLength={isSuperAdmin ? 6 : 4}
                   value={newAdminPass}
                   onChange={(e) => setNewAdminPass(e.target.value)}
                   placeholder="Enter new password"

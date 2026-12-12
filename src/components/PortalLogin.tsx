@@ -3,6 +3,7 @@ import { Eye, EyeOff, KeyRound, Palette, ShieldCheck } from 'lucide-react';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
 interface PortalLoginProps {
+  appName?: string;
   authStatus: AuthServerStatus;
   cloudError: string | null;
   onClaimAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -11,12 +12,15 @@ interface PortalLoginProps {
 }
 
 export function PortalLogin({
+  appName = 'Heebaws',
   authStatus,
   cloudError,
   onClaimAdmin,
   onLogin,
   onOpenThemeEditor,
 }: PortalLoginProps) {
+  const brandTitle = appName.trim() || 'Heebaws';
+  const brandInitial = brandTitle.charAt(0).toUpperCase() || 'H';
   const [forceLoginForm, setForceLoginForm] = useState(false);
 
   // Unified Sign-In fields (Admin username -> Admin Portal; Leader first name / ID / mobile -> Leader Portal)
@@ -76,10 +80,10 @@ export function PortalLogin({
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
             <div className="w-8 h-8 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-display font-bold text-sm">
-              H
+              {brandInitial}
             </div>
             <span className="font-display font-bold text-lg tracking-tight text-slate-900">
-              Heebaws
+              {brandTitle}
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -107,10 +111,10 @@ export function PortalLogin({
             className="text-3xl lg:text-4xl font-bold text-slate-900 tracking-tight leading-tight"
             style={{ textWrap: 'balance' }}
           >
-            Team Business Manager for Heebaws
+            Team Business Manager for {brandTitle}
           </h1>
           <p className="text-base text-slate-600 leading-relaxed max-w-xl">
-            Track Branch 1 and Branch 2 business volume in real time, manage your downline tree and purchases, and look up any member across your network by name, ID, mobile, or rank.
+            Track Branch 1 and Branch 2 business volume in real time, log direct BV across your tree, and look up any member across your network by name, ID, mobile, or rank.
           </p>
 
           <div className="pt-4 border-t border-slate-200 grid sm:grid-cols-3 gap-6">
@@ -323,7 +327,7 @@ export function PortalLogin({
                 </button>
 
                 <p className="text-xs text-slate-500 leading-relaxed pt-2 border-t border-slate-100">
-                  Admin login opens the Admin Portal. Leaders can sign in with their first name (e.g. <span className="font-medium text-slate-700">amina</span>, <span className="font-medium text-slate-700">faisal</span>, <span className="font-medium text-slate-700">neha</span>) or Member ID and default password <span className="font-medium text-slate-700">password</span> — and change it anytime inside.
+                  Admin login opens the Admin Portal. Leaders and delegated Admins can sign in with their username/first name (e.g. <span className="font-medium text-slate-700">amina</span>, <span className="font-medium text-slate-700">faisal</span>, <span className="font-medium text-slate-700">neha</span>) or Member ID and default password <span className="font-medium text-slate-700">BTEAM 2015</span> — and change it anytime inside.
                 </p>
 
                 {!authStatus.loading && !authStatus.adminConfigured && (
@@ -348,7 +352,7 @@ export function PortalLogin({
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-6xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>Heebaws Team Business Manager</span>
+          <span>{brandTitle} Team Business Manager</span>
           <span>Binary Branch Volume &amp; Rank Operations</span>
         </div>
       </footer>

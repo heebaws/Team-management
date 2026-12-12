@@ -12,9 +12,10 @@ import {
   Menu,
   Palette,
   Plus,
+  PlusCircle,
   Receipt,
   Search,
-  ShoppingBag,
+  TrendingUp,
   UserCheck,
   UserPlus,
   Users,
@@ -24,16 +25,19 @@ import type {
   ActiveSession,
   BranchNumber,
   BusinessSettings,
+  BvCreditTarget,
   Member,
   Notice,
-  Product,
   Purchase,
   RankRule,
+  SubAdmin,
 } from '../types/business';
 import {
+  getBvTargetLabel,
   getDownlineMembers,
   getLeaderVolumeSummary,
   getRankMetric,
+  resolveEffectiveAppName,
 } from '../utils/treeLogic';
 import { exportMembersDirectoryPdf, exportPurchasesReportPdf } from '../utils/pdfExport';
 import { BinaryTreeView } from './BinaryTreeView';
@@ -41,33 +45,38 @@ import { MemberFormModal } from './MemberFormModal';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
 import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
-import { PurchaseBuilderForm, QuickPurchaseModal } from './QuickPurchaseModal';
+import { BvEntryBuilderForm, QuickBvModal } from './QuickPurchaseModal';
 
-type MemberTab = 'overview' | 'purchase' | 'team' | 'history' | 'notices';
+type MemberTab = 'overview' | 'bv' | 'team' | 'ledger' | 'notices';
 
 interface MemberWorkspaceProps {
   session: ActiveSession;
   allMembers: Member[];
-  products: Product[];
   purchases: Purchase[];
   rankRules: RankRule[];
   notices: Notice[];
   settings: BusinessSettings;
+  subAdmins: SubAdmin[];
   onLogout: () => Promise<void>;
   onOpenThemeEditor: () => void;
   onChangePassword: (
     currentPassword: string,
     newPassword: string
   ) => Promise<{ ok: boolean; error?: string }>;
-  onLogPurchase: (input: {
+  onLogBvEntry: (input: {
     memberId: string;
-    productId: string;
-    quantity: number;
+    creditTarget: BvCreditTarget;
+    bv: number;
     notes?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  onUpdatePurchase: (
+  onUpdateBvEntry: (
     purchaseId: string,
-    updates: { quantity: number; status: 'confirmed' | 'rejected'; notes: string }
+    updates: {
+      bv: number;
+      creditTarget: BvCreditTarget;
+      status: 'confirmed' | 'rejected';
+      notes: string;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   onAddDownlineMember: (input: {
     memberCode: string;
@@ -78,6 +87,9 @@ interface MemberWorkspaceProps {
     uplineBranch: BranchNumber;
     remarks: string;
     pinCode: string;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateDownlineMember: (
     memberId: string,
@@ -96,16 +108,16 @@ interface MemberWorkspaceProps {
 export function MemberWorkspace({
   session,
   allMembers,
-  products,
   purchases,
   rankRules,
   notices,
   settings,
+  subAdmins,
   onLogout,
   onOpenThemeEditor,
   onChangePassword,
-  onLogPurchase,
-  onUpdatePurchase,
+  onLogBvEntry,
+  onUpdateBvEntry,
   onAddDownlineMember,
   onUpdateDownlineMember,
 }: MemberWorkspaceProps) {
@@ -150,22 +162,30 @@ export function MemberWorkspace({
     [purchases, teamScopeIdSet]
   );
 
-  const activeProducts = useMemo(
-    () => products.filter((p) => p.active),
-    [products]
+  const effectiveAppName = useMemo(
+    () =>
+      resolveEffectiveAppName({
+        role: 'member',
+        memberId: currentMember?.id ?? null,
+        subAdmins,
+        members: allMembers,
+        globalAppName: settings.appName,
+      }),
+    [allMembers, currentMember?.id, settings.appName, subAdmins]
   );
+  const brandInitial = effectiveAppName.charAt(0).toUpperCase() || 'H';
 
   const visibleNotices = useMemo(
     () => notices.filter((n) => n.category !== 'Payout'),
     [notices]
   );
 
-  // Purchase target state (for inline tab & 1-click quick modal)
-  const [purchaseMemberId, setPurchaseMemberId] = useState(
+  // BV target state (for inline tab & 1-click quick modal)
+  const [bvMemberId, setBvMemberId] = useState(
     () => currentMember?.id || ''
   );
-  const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
-  const [qpMemberId, setQpMemberId] = useState('');
+  const [quickBvOpen, setQuickBvOpen] = useState(false);
+  const [qbMemberId, setQbMemberId] = useState('');
 
   // Team search, view mode, profile drawer, add/edit modal
   const [teamSearch, setTeamSearch] = useState('');
@@ -178,14 +198,15 @@ export function MemberWorkspace({
   );
   const [addDefaultBranch, setAddDefaultBranch] = useState<BranchNumber>(1);
 
-  // Team Purchase Ledger filters & Edit/Reject modal
-  const [purchaseScopeFilter, setPurchaseScopeFilter] = useState<'all' | 'self' | 'downline'>('all');
-  const [purchaseSearch, setPurchaseSearch] = useState('');
-  const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
-  const [editPurchaseQty, setEditPurchaseQty] = useState(1);
-  const [editPurchaseStatus, setEditPurchaseStatus] = useState<'confirmed' | 'rejected'>('confirmed');
-  const [editPurchaseNotes, setEditPurchaseNotes] = useState('');
-  const [editPurchaseError, setEditPurchaseError] = useState<string | null>(null);
+  // Team BV Ledger filters & Edit/Reject modal
+  const [ledgerScopeFilter, setLedgerScopeFilter] = useState<'all' | 'self' | 'downline'>('all');
+  const [ledgerSearch, setLedgerSearch] = useState('');
+  const [editingBvEntry, setEditingBvEntry] = useState<Purchase | null>(null);
+  const [editBvAmount, setEditBvAmount] = useState('');
+  const [editBvTarget, setEditBvTarget] = useState<BvCreditTarget>('personal');
+  const [editBvStatus, setEditBvStatus] = useState<'confirmed' | 'rejected'>('confirmed');
+  const [editBvNotes, setEditBvNotes] = useState('');
+  const [editBvError, setEditBvError] = useState<string | null>(null);
 
   // Change Password modal
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -229,8 +250,8 @@ export function MemberWorkspace({
     ? Math.min(100, Math.round((currentMetric / Math.max(1, nextRank.minBv)) * 100))
     : 100;
 
-  const selectedPurchaseMember =
-    teamScopeMembers.find((m) => m.id === purchaseMemberId) ?? currentMember;
+  const selectedBvMember =
+    teamScopeMembers.find((m) => m.id === bvMemberId) ?? currentMember;
 
   const filteredDownline = downline.filter((m) => {
     const q = teamSearch.trim().toLowerCase();
@@ -240,12 +261,12 @@ export function MemberWorkspace({
       .includes(q);
   });
 
-  const filteredTeamPurchases = teamPurchases.filter((p) => {
-    if (purchaseScopeFilter === 'self' && p.memberId !== currentMember.id) return false;
-    if (purchaseScopeFilter === 'downline' && p.memberId === currentMember.id) return false;
-    const q = purchaseSearch.trim().toLowerCase();
+  const filteredTeamEntries = teamPurchases.filter((p) => {
+    if (ledgerScopeFilter === 'self' && p.memberId !== currentMember.id) return false;
+    if (ledgerScopeFilter === 'downline' && p.memberId === currentMember.id) return false;
+    const q = ledgerSearch.trim().toLowerCase();
     if (!q) return true;
-    return `${p.memberName} ${p.memberCode} ${p.productName} ${p.notes}`
+    return `${p.memberName} ${p.memberCode} ${getBvTargetLabel(p.creditTarget)} ${p.productName} ${p.notes}`
       .toLowerCase()
       .includes(q);
   });
@@ -262,33 +283,35 @@ export function MemberWorkspace({
     setAddModalOpen(true);
   };
 
-  const openEditPurchase = (p: Purchase) => {
-    setEditingPurchase(p);
-    setEditPurchaseQty(p.quantity);
-    setEditPurchaseStatus(p.status);
-    setEditPurchaseNotes(p.notes);
-    setEditPurchaseError(null);
+  const openEditBvEntry = (p: Purchase) => {
+    setEditingBvEntry(p);
+    setEditBvAmount(String(p.totalBv));
+    setEditBvTarget(p.creditTarget ?? 'personal');
+    setEditBvStatus(p.status);
+    setEditBvNotes(p.notes);
+    setEditBvError(null);
   };
 
-  const handleSavePurchaseEdit = async (e: React.FormEvent) => {
+  const handleSaveBvEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPurchase) return;
-    setEditPurchaseError(null);
-    const res = await onUpdatePurchase(editingPurchase.id, {
-      quantity: editPurchaseQty,
-      status: editPurchaseStatus,
-      notes: editPurchaseNotes,
+    if (!editingBvEntry) return;
+    setEditBvError(null);
+    const res = await onUpdateBvEntry(editingBvEntry.id, {
+      bv: Number(editBvAmount),
+      creditTarget: editBvTarget,
+      status: editBvStatus,
+      notes: editBvNotes,
     });
     if (!res.ok) {
-      setEditPurchaseError(res.error || 'Could not update purchase.');
+      setEditBvError(res.error || 'Could not update BV entry.');
     } else {
-      setEditingPurchase(null);
+      setEditingBvEntry(null);
     }
   };
 
-  const openLeaderQuickPurchase = (memberId?: string) => {
-    setQpMemberId(memberId || currentMember.id);
-    setQuickPurchaseOpen(true);
+  const openLeaderQuickBv = (memberId?: string) => {
+    setQbMemberId(memberId || currentMember.id);
+    setQuickBvOpen(true);
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -320,9 +343,9 @@ export function MemberWorkspace({
 
   const navItems: Array<{ id: MemberTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'My Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'purchase', label: 'Log Purchase', icon: <ShoppingBag className="w-4 h-4" /> },
+    { id: 'bv', label: 'Log BV', icon: <PlusCircle className="w-4 h-4" /> },
     { id: 'team', label: 'My Team & Tree', icon: <Users className="w-4 h-4" /> },
-    { id: 'history', label: 'Team Purchases', icon: <Receipt className="w-4 h-4" /> },
+    { id: 'ledger', label: 'BV Ledger', icon: <Receipt className="w-4 h-4" /> },
     { id: 'notices', label: 'Notice Board', icon: <Bell className="w-4 h-4" /> },
   ];
 
@@ -337,12 +360,12 @@ export function MemberWorkspace({
       >
         <div>
           <div className="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-sm">
-              H
+            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-sm shrink-0">
+              {brandInitial}
             </div>
-            <div>
-              <p className="font-display font-bold text-base text-white leading-tight">
-                Heebaws
+            <div className="min-w-0">
+              <p className="font-display font-bold text-base text-white leading-tight truncate">
+                {effectiveAppName}
               </p>
               <p className="text-xs text-slate-400">Leader Portal</p>
             </div>
@@ -411,8 +434,8 @@ export function MemberWorkspace({
           <div className="w-64 bg-slate-900 text-slate-100 h-full p-4 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                <span className="font-display font-bold text-white">
-                  {currentMember.memberCode} · Leader
+                <span className="font-display font-bold text-white truncate">
+                  {effectiveAppName} · {currentMember.memberCode}
                 </span>
                 <button
                   type="button"
@@ -529,12 +552,12 @@ export function MemberWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => openLeaderQuickPurchase(currentMember.id)}
+              onClick={() => openLeaderQuickBv(currentMember.id)}
               className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Product</span>
-              <span className="hidden sm:inline">Log Purchase</span>
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Add BV</span>
+              <span className="hidden sm:inline">Log BV</span>
             </button>
           </div>
         </header>
@@ -568,7 +591,7 @@ export function MemberWorkspace({
                     {currentMember.personalBv.toLocaleString()} BV
                   </p>
                   <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    {ownPurchases.filter((p) => p.status === 'confirmed').length} personal order(s)
+                    {ownPurchases.filter((p) => p.status === 'confirmed').length} self BV entry(ies)
                   </p>
                 </div>
 
@@ -603,15 +626,15 @@ export function MemberWorkspace({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <button
                   type="button"
-                  onClick={() => openLeaderQuickPurchase(currentMember.id)}
+                  onClick={() => openLeaderQuickBv(currentMember.id)}
                   className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
                 >
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                    <ShoppingBag className="w-4 h-4" />
+                    <PlusCircle className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Add Product</p>
-                    <p className="text-[11px] text-slate-500 truncate">Self or team BV</p>
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add BV</p>
+                    <p className="text-[11px] text-slate-500 truncate">Branch 1, Main ID, or Branch 2</p>
                   </div>
                 </button>
                 <button
@@ -642,15 +665,15 @@ export function MemberWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTab('history')}
+                  onClick={() => setTab('ledger')}
                   className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
                 >
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
                     <Receipt className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Team Orders</p>
-                    <p className="text-[11px] text-slate-500 truncate">{teamPurchases.length} orders</p>
+                    <p className="text-xs font-semibold text-slate-900 truncate">BV Ledger</p>
+                    <p className="text-[11px] text-slate-500 truncate">{teamPurchases.length} entries</p>
                   </div>
                 </button>
               </div>
@@ -683,11 +706,11 @@ export function MemberWorkspace({
                       <p className="text-xs text-slate-500 mt-0.5">Direct &amp; downline members</p>
                     </div>
                     <div className="sm:pl-6">
-                      <p className="text-xs text-slate-500">Confirmed Team Orders</p>
+                      <p className="text-xs text-slate-500">Confirmed BV Entries</p>
                       <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
                         {teamSummary.confirmedTeamOrders.toLocaleString()}
                       </p>
-                      <p className="text-xs text-slate-500 mt-0.5">Personal + downline</p>
+                      <p className="text-xs text-slate-500 mt-0.5">Self + downline</p>
                     </div>
                   </div>
                   <div className="space-y-2">
@@ -750,26 +773,25 @@ export function MemberWorkspace({
             </div>
           )}
 
-          {/* LOG PURCHASE (SELF OR ANY TEAM MEMBER UNDER LEADER) */}
-          {tab === 'purchase' && (
+          {/* LOG BV (SELF OR ANY TEAM MEMBER UNDER LEADER) */}
+          {tab === 'bv' && (
             <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 max-w-3xl space-y-5">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Add Product Purchase
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-emerald-700" />
+                  Log BV
                 </h2>
                 <p className="text-sm text-slate-600 mt-0.5">
-                  Pick a member in your team and choose a product below. BV calculates automatically and rolls up through every upline branch.
+                  Select any member (including yourself), choose Branch 1, Main ID (Personal), or Branch 2, and enter BV directly. You can credit your own Branch 1 or Branch 2 even without downline members under that branch.
                 </p>
               </div>
-              <PurchaseBuilderForm
+              <BvEntryBuilderForm
                 members={teamScopeMembers}
-                products={products}
-                settings={settings}
-                selectedMemberId={selectedPurchaseMember.id}
-                onChangeMemberId={setPurchaseMemberId}
+                selectedMemberId={selectedBvMember.id}
+                onChangeMemberId={setBvMemberId}
                 selfMemberId={currentMember.id}
-                onSubmit={onLogPurchase}
-                submitLabel="Submit Purchase & Credit BV"
+                onSubmit={onLogBvEntry}
+                submitLabel="Log BV"
               />
             </section>
           )}
@@ -823,7 +845,8 @@ export function MemberWorkspace({
                         teamScopeMembers,
                         `Team Under ${currentMember.memberCode}`,
                         settings,
-                        false
+                        false,
+                        effectiveAppName
                       )
                     }
                     className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
@@ -849,7 +872,7 @@ export function MemberWorkspace({
                   initialRootId={currentMember.id}
                   onSelectProfile={(m) => setProfileMember(m)}
                   onAddUnderMember={(uplineId, branch) => openAddDownlineModal(uplineId, branch)}
-                  onAddProductForMember={(m) => openLeaderQuickPurchase(m.id)}
+                  onAddBvForMember={(m) => openLeaderQuickBv(m.id)}
                 />
               ) : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -900,60 +923,60 @@ export function MemberWorkspace({
                                 {m.personalBv.toLocaleString()}
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => openLeaderQuickPurchase(m.id)}
-                                    aria-label={`Add product for ${m.name}`}
-                                    className="px-2 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
-                                  >
-                                    <ShoppingBag className="w-3 h-3" />
-                                    Product
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setProfileMember(m)}
-                                    className="text-emerald-700 hover:underline font-medium"
-                                  >
-                                    Profile
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditDownlineModal(m)}
-                                    className="text-slate-600 hover:text-slate-900 font-medium"
-                                  >
-                                    Edit
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                                  <div className="inline-flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => openLeaderQuickBv(m.id)}
+                                      aria-label={`Add BV for ${m.name}`}
+                                      className="px-2 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
+                                    >
+                                      <PlusCircle className="w-3 h-3" />
+                                      Add BV
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setProfileMember(m)}
+                                      className="text-emerald-700 hover:underline font-medium"
+                                    >
+                                      Profile
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditDownlineModal(m)}
+                                      className="text-slate-600 hover:text-slate-900 font-medium"
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                 </div>
               )}
             </div>
           )}
 
-          {/* TEAM PURCHASES LEDGER */}
-          {tab === 'history' && (
+          {/* TEAM BV LEDGER */}
+          {tab === 'ledger' && (
             <div className="space-y-5">
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                     {([
                       { id: 'all', label: `All Team (${teamPurchases.length})` },
-                      { id: 'self', label: `My Orders (${ownPurchases.length})` },
+                      { id: 'self', label: `My Self BV (${ownPurchases.length})` },
                       { id: 'downline', label: 'Downline' },
                     ] as const).map((item) => (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setPurchaseScopeFilter(item.id)}
+                        onClick={() => setLedgerScopeFilter(item.id)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-                          purchaseScopeFilter === item.id
+                          ledgerScopeFilter === item.id
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -966,10 +989,10 @@ export function MemberWorkspace({
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      aria-label="Search team purchases"
-                      value={purchaseSearch}
-                      onChange={(e) => setPurchaseSearch(e.target.value)}
-                      placeholder="Filter by member, ID, or product..."
+                      aria-label="Search BV ledger"
+                      value={ledgerSearch}
+                      onChange={(e) => setLedgerSearch(e.target.value)}
+                      placeholder="Filter by member, ID, branch, or note..."
                       className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -980,9 +1003,10 @@ export function MemberWorkspace({
                     type="button"
                     onClick={() =>
                       exportPurchasesReportPdf(
-                        filteredTeamPurchases,
-                        `Team Purchases · ${currentMember.memberCode}`,
-                        settings
+                        filteredTeamEntries,
+                        `BV Ledger · ${currentMember.memberCode}`,
+                        settings,
+                        effectiveAppName
                       )
                     }
                     className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
@@ -992,18 +1016,18 @@ export function MemberWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTab('purchase')}
+                    onClick={() => setTab('bv')}
                     className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                   >
-                    Add Purchase
+                    Log BV
                   </button>
                 </div>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                {filteredTeamPurchases.length === 0 ? (
+                {filteredTeamEntries.length === 0 ? (
                   <p className="p-8 text-center text-sm text-slate-500">
-                    No purchases found under your team yet.
+                    No BV entries found under your team yet.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1012,16 +1036,15 @@ export function MemberWorkspace({
                         <tr>
                           <th className="py-3 px-4 font-medium">Date</th>
                           <th className="py-3 px-4 font-medium">Member</th>
-                          <th className="py-3 px-4 font-medium">Product</th>
-                          <th className="py-3 px-4 font-medium text-right">Qty</th>
-                          <th className="py-3 px-4 font-medium text-right">Total BV</th>
-                          <th className="py-3 px-4 font-medium text-right">Price</th>
+                          <th className="py-3 px-4 font-medium">Credited To</th>
+                          <th className="py-3 px-4 font-medium text-right">BV</th>
+                          <th className="py-3 px-4 font-medium">Note</th>
                           <th className="py-3 px-4 font-medium">Status</th>
                           <th className="py-3 px-4 font-medium text-right">Manage</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {filteredTeamPurchases.map((p) => (
+                        {filteredTeamEntries.map((p) => (
                           <tr key={p.id} className="hover:bg-slate-50">
                             <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                               {new Date(p.createdAt).toLocaleDateString()}
@@ -1032,18 +1055,14 @@ export function MemberWorkspace({
                               </span>{' '}
                               <span className="font-medium text-slate-900">{p.memberName}</span>
                             </td>
-                            <td className="py-3 px-4 font-medium text-slate-900">
-                              {p.productName}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums">
-                              {p.quantity}
+                            <td className="py-3 px-4 font-medium text-slate-800">
+                              {getBvTargetLabel(p.creditTarget)}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                              {p.totalBv.toLocaleString()} BV
+                              +{p.totalBv.toLocaleString()} BV
                             </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums">
-                              {settings.currencySymbol}
-                              {p.totalPrice.toLocaleString()}
+                            <td className="py-3 px-4 text-slate-600">
+                              {p.notes || '—'}
                             </td>
                             <td className="py-3 px-4">
                               <span
@@ -1059,7 +1078,7 @@ export function MemberWorkspace({
                             <td className="py-3 px-4 text-right">
                               <button
                                 type="button"
-                                onClick={() => openEditPurchase(p)}
+                                onClick={() => openEditBvEntry(p)}
                                 className="text-emerald-700 hover:underline font-medium"
                               >
                                 Edit / Reject
@@ -1094,28 +1113,27 @@ export function MemberWorkspace({
         settings={settings}
         canEdit={Boolean(profileMember && profileMember.id !== currentMember.id)}
         showPayouts={false}
+        appName={effectiveAppName}
         onClose={() => setProfileMember(null)}
         onSelectMember={(m) => setProfileMember(m)}
         onEditMember={(m) => {
           setProfileMember(null);
           openEditDownlineModal(m);
         }}
-        onAddProduct={(m) => {
+        onAddBv={(m) => {
           setProfileMember(null);
-          openLeaderQuickPurchase(m.id);
+          openLeaderQuickBv(m.id);
         }}
       />
 
-      <QuickPurchaseModal
-        open={quickPurchaseOpen}
+      <QuickBvModal
+        open={quickBvOpen}
         members={teamScopeMembers}
-        initialMemberId={qpMemberId || currentMember.id}
+        initialMemberId={qbMemberId || currentMember.id}
         selfMemberId={currentMember.id}
-        products={products}
-        settings={settings}
-        title="Add Product for Self or Team"
-        onClose={() => setQuickPurchaseOpen(false)}
-        onSubmit={onLogPurchase}
+        title="Add BV for Self or Team"
+        onClose={() => setQuickBvOpen(false)}
+        onSubmit={onLogBvEntry}
       />
 
       <MobileBottomNav
@@ -1135,19 +1153,19 @@ export function MemberWorkspace({
             onClick: () => setTab('team'),
           },
           {
-            id: 'add-product',
-            label: 'Product',
-            icon: <ShoppingBag className="w-4 h-4" />,
-            active: quickPurchaseOpen || tab === 'purchase',
+            id: 'add-bv',
+            label: 'Add BV',
+            icon: <PlusCircle className="w-4 h-4" />,
+            active: quickBvOpen || tab === 'bv',
             primary: true,
-            onClick: () => openLeaderQuickPurchase(currentMember.id),
+            onClick: () => openLeaderQuickBv(currentMember.id),
           },
           {
-            id: 'history',
-            label: 'Orders',
+            id: 'ledger',
+            label: 'BV Ledger',
             icon: <Receipt className="w-4 h-4" />,
-            active: tab === 'history',
-            onClick: () => setTab('history'),
+            active: tab === 'ledger',
+            onClick: () => setTab('ledger'),
           },
           {
             id: 'more',
@@ -1175,89 +1193,109 @@ export function MemberWorkspace({
         onSubmitEdit={onUpdateDownlineMember}
       />
 
-      {/* Leader Edit / Reject Purchase Modal */}
-      {editingPurchase && (
+      {/* Leader Edit / Reject BV Entry Modal */}
+      {editingBvEntry && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Manage Team Purchase Entry"
+          aria-label="Manage Team BV Entry"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
-                Edit or Reject Purchase
+                Edit or Reject BV Entry
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingPurchase(null)}
-                aria-label="Close purchase modal"
+                onClick={() => setEditingBvEntry(null)}
+                aria-label="Close BV modal"
                 className="p-1.5 text-slate-500 hover:text-slate-900"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSavePurchaseEdit} className="p-6 space-y-4">
-              {editPurchaseError && (
+            <form onSubmit={handleSaveBvEdit} className="p-6 space-y-4">
+              {editBvError && (
                 <p role="alert" className="text-xs text-red-600">
-                  {editPurchaseError}
+                  {editBvError}
                 </p>
               )}
               <p className="text-xs text-slate-600">
-                {editingPurchase.memberCode} · {editingPurchase.memberName} —{' '}
-                <strong>{editingPurchase.productName}</strong> ({editingPurchase.unitBv} BV/unit)
+                {editingBvEntry.memberCode} · {editingBvEntry.memberName}
               </p>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label
-                    htmlFor="leader-edit-pur-qty"
+                    htmlFor="leader-edit-bv-amount"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    Quantity
+                    BV Amount
                   </label>
                   <input
-                    id="leader-edit-pur-qty"
+                    id="leader-edit-bv-amount"
                     type="number"
                     min={1}
-                    value={editPurchaseQty}
-                    onChange={(e) => setEditPurchaseQty(Math.max(1, Number(e.target.value)))}
+                    step="any"
+                    value={editBvAmount}
+                    onChange={(e) => setEditBvAmount(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    required
                   />
                 </div>
                 <div>
                   <label
-                    htmlFor="leader-edit-pur-status"
+                    htmlFor="leader-edit-bv-target"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    Status
+                    Credited To
                   </label>
                   <select
-                    id="leader-edit-pur-status"
-                    value={editPurchaseStatus}
-                    onChange={(e) =>
-                      setEditPurchaseStatus(e.target.value as 'confirmed' | 'rejected')
-                    }
+                    id="leader-edit-bv-target"
+                    value={editBvTarget}
+                    onChange={(e) => setEditBvTarget(e.target.value as BvCreditTarget)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   >
-                    <option value="confirmed">Confirmed</option>
-                    <option value="rejected">Rejected (Reverse BV)</option>
+                    <option value="branch1">Branch 1</option>
+                    <option value="personal">Main ID (Personal)</option>
+                    <option value="branch2">Branch 2</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label
-                  htmlFor="leader-edit-pur-notes"
+                  htmlFor="leader-edit-bv-status"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Status
+                </label>
+                <select
+                  id="leader-edit-bv-status"
+                  value={editBvStatus}
+                  onChange={(e) =>
+                    setEditBvStatus(e.target.value as 'confirmed' | 'rejected')
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="confirmed">Confirmed</option>
+                  <option value="rejected">Rejected (Reverse BV)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leader-edit-bv-notes"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
                   Leader Note
                 </label>
                 <input
-                  id="leader-edit-pur-notes"
+                  id="leader-edit-bv-notes"
                   type="text"
-                  value={editPurchaseNotes}
-                  onChange={(e) => setEditPurchaseNotes(e.target.value)}
+                  value={editBvNotes}
+                  onChange={(e) => setEditBvNotes(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
@@ -1265,7 +1303,7 @@ export function MemberWorkspace({
               <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingPurchase(null)}
+                  onClick={() => setEditingBvEntry(null)}
                   className="px-4 py-2 text-sm text-slate-700 border border-slate-300 rounded-lg"
                 >
                   Cancel

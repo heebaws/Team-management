@@ -104,7 +104,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'ancestorUids',
-          'productId', 'productName', 'quantity', 'unitPrice', 'unitBv',
+          'productId', 'productName', 'creditTarget', 'quantity', 'unitPrice', 'unitBv',
           'totalPrice', 'totalBv', 'status', 'notes', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -115,6 +115,7 @@ service cloud.firestore {
         data.ancestorUids is list && data.ancestorUids.size() <= 50 &&
         isValidId(data.productId) &&
         data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        (!('creditTarget' in data) || data.creditTarget in ['personal', 'branch1', 'branch2']) &&
         data.quantity is int && data.quantity >= 1 && data.quantity <= 1000 &&
         data.unitPrice is number && data.unitPrice >= 0 &&
         data.unitBv is number && data.unitBv >= 0 &&
@@ -179,12 +180,13 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['id', 'rootMemberId', 'payoutRate', 'rankBasis', 'currencySymbol', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'rootMemberId', 'payoutRate', 'rankBasis', 'currencySymbol', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'rootMemberId', 'payoutRate', 'rankBasis', 'currencySymbol', 'appName', 'updatedAt']) &&
         isValidId(data.id) &&
         isValidId(data.rootMemberId) &&
         data.payoutRate is number && data.payoutRate > 0 && data.payoutRate <= 1 &&
         data.rankBasis in ['weaker_branch', 'total_network', 'personal_plus_team'] &&
         data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
+        (!('appName' in data) || (data.appName is string && data.appName.size() <= 80)) &&
         data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
@@ -265,7 +267,10 @@ service cloud.firestore {
         (
           incoming().status == 'confirmed' &&
           incoming().ownerUid == request.auth.uid &&
-          exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+          (
+            incoming().productId in ['bv-personal', 'bv-branch1', 'bv-branch2'] ||
+            exists(/databases/$(database)/documents/products/$(incoming().productId))
+          ) &&
           exists(/databases/$(database)/documents/members/$(incoming().memberId)) &&
           get(/databases/$(database)/documents/members/$(incoming().memberId)).data.ownerUid == request.auth.uid
         )

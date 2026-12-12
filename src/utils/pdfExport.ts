@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
-import { computePayoutPreview } from './treeLogic';
+import { computePayoutPreview, getBvTargetLabel } from './treeLogic';
 
 function formatNumber(n: number): string {
   return n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -23,14 +23,15 @@ export function exportMembersDirectoryPdf(
   members: Member[],
   filterSummary: string,
   settings: BusinessSettings,
-  includePayouts = true
+  includePayouts = true,
+  appName = settings.appName || 'Heebaws'
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const nowStr = new Date().toLocaleString('en-IN');
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
-  doc.text('Heebaws — Team Directory Report', 40, 42);
+  doc.text(`${appName} — Team Directory Report`, 40, 42);
 
   doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
@@ -76,7 +77,7 @@ export function exportMembersDirectoryPdf(
     alternateRowStyles: { fillColor: [248, 250, 252] },
   });
 
-  doc.save(`heebaws-members-report-${Date.now()}.pdf`);
+  doc.save(`bv-members-report-${Date.now()}.pdf`);
 }
 
 export function exportMemberProfilePdf(
@@ -85,7 +86,8 @@ export function exportMemberProfilePdf(
   memberPurchases: Purchase[],
   downline: Member[],
   settings: BusinessSettings,
-  includePayouts = true
+  includePayouts = true,
+  appName = settings.appName || 'Heebaws'
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const upline = member.uplineId
@@ -99,7 +101,7 @@ export function exportMemberProfilePdf(
 
   doc.setFontSize(17);
   doc.setTextColor(15, 23, 42);
-  doc.text(`Heebaws — Member Profile: ${member.name}`, 40, 44);
+  doc.text(`${appName} — Member Profile: ${member.name}`, 40, 44);
 
   doc.setFontSize(10);
   doc.setTextColor(71, 85, 105);
@@ -151,21 +153,21 @@ export function exportMemberProfilePdf(
 
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
-  doc.text(`Purchases (${memberPurchases.length})`, 40, afterMetricsY);
+  doc.text(`BV Entries (${memberPurchases.length})`, 40, afterMetricsY);
 
   autoTable(doc, {
     startY: afterMetricsY + 8,
-    head: [['Date', 'Product', 'Qty', 'Total BV', 'Status']],
+    head: [['Date', 'Credited To', 'Note', 'BV Added', 'Status']],
     body:
       memberPurchases.length > 0
         ? memberPurchases.map((p) => [
             formatDate(p.createdAt),
-            p.productName,
-            String(p.quantity),
+            getBvTargetLabel(p.creditTarget),
+            p.notes || '—',
             `${formatNumber(p.totalBv)} BV`,
             p.status,
           ])
-        : [['—', 'No purchases recorded yet', '—', '—', '—']],
+        : [['—', 'No BV entries recorded yet', '—', '—', '—']],
     styles: { fontSize: 8.5, cellPadding: 5 },
     headStyles: { fillColor: [15, 118, 110], textColor: 255 },
   });
@@ -193,42 +195,41 @@ export function exportMemberProfilePdf(
     headStyles: { fillColor: [51, 65, 85], textColor: 255 },
   });
 
-  doc.save(`heebaws-profile-${member.memberCode}.pdf`);
+  doc.save(`bv-profile-${member.memberCode}.pdf`);
 }
 
 export function exportPurchasesReportPdf(
   purchases: Purchase[],
   periodLabel: string,
-  settings: BusinessSettings
+  settings: BusinessSettings,
+  appName = settings.appName || 'Heebaws'
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const confirmed = purchases.filter((p) => p.status === 'confirmed');
   const totalBv = confirmed.reduce((s, p) => s + p.totalBv, 0);
-  const totalSales = confirmed.reduce((s, p) => s + p.totalPrice, 0);
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
-  doc.text('Heebaws — BV & Purchase Ledger Report', 40, 42);
+  doc.text(`${appName} — BV Ledger Report`, 40, 42);
 
   doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `Scope: ${periodLabel} · Confirmed Entries: ${confirmed.length} · Total BV: ${formatNumber(totalBv)} · Total Value: ${settings.currencySymbol}${formatNumber(totalSales)}`,
+    `Scope: ${periodLabel} · Confirmed Entries: ${confirmed.length} · Total BV: ${formatNumber(totalBv)}`,
     40,
     60
   );
 
   autoTable(doc, {
     startY: 78,
-    head: [['Date', 'Member ID', 'Member Name', 'Product', 'Qty', 'Total BV', 'Value', 'Status']],
+    head: [['Date', 'Member ID', 'Member Name', 'Credited To', 'BV Added', 'Note', 'Status']],
     body: purchases.map((p) => [
       formatDate(p.createdAt),
       p.memberCode,
       p.memberName,
-      p.productName,
-      String(p.quantity),
+      getBvTargetLabel(p.creditTarget),
       formatNumber(p.totalBv),
-      `${settings.currencySymbol}${formatNumber(p.totalPrice)}`,
+      p.notes || '—',
       p.status,
     ]),
     styles: { fontSize: 8, cellPadding: 5 },
@@ -236,5 +237,5 @@ export function exportPurchasesReportPdf(
     alternateRowStyles: { fillColor: [248, 250, 252] },
   });
 
-  doc.save(`heebaws-bv-report-${Date.now()}.pdf`);
+  doc.save(`bv-ledger-report-${Date.now()}.pdf`);
 }

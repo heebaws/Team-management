@@ -15,6 +15,7 @@ import {
   saveThemeConfig,
   type AppThemeConfig,
 } from './utils/theme';
+import { isAnyAdminRole } from './utils/treeLogic';
 
 function AppShell() {
   const store = useBusinessStore();
@@ -36,6 +37,7 @@ function AppShell() {
   if (!store.session) {
     view = (
       <PortalLogin
+        appName={store.data.settings.appName || 'Heebaws'}
         authStatus={store.authStatus}
         cloudError={store.cloudError}
         onClaimAdmin={store.claimAdminAccount}
@@ -43,7 +45,7 @@ function AppShell() {
         onOpenThemeEditor={openThemeEditor}
       />
     );
-  } else if (store.session.role === 'admin') {
+  } else if (isAnyAdminRole(store.session.role)) {
     view = (
       <AdminWorkspace
         session={store.session}
@@ -55,18 +57,24 @@ function AppShell() {
         notices={store.data.notices}
         settlements={store.data.settlements}
         settings={store.data.settings}
+        subAdmins={store.data.subAdmins}
         cloudEmpty={store.cloudEmpty}
         loadingCloud={store.loadingCloud}
         onSeedCloud={store.seedCloudWorkspace}
         onConnectCloud={store.signInAdminWithGoogle}
         onChangeAdminPassword={store.changeAdminPassword}
+        onChangeSubAdminPassword={store.changeSubAdminPassword}
+        onAddSubAdmin={store.addSubAdmin}
+        onUpdateSubAdmin={store.updateSubAdmin}
+        onDeleteSubAdmin={store.deleteSubAdmin}
+        onUpdateAppName={store.updateAppName}
         onOpenThemeEditor={openThemeEditor}
         onResetDemo={store.resetDemoData}
         onLogout={store.logout}
         onAddMember={store.addMember}
         onUpdateMember={store.updateMember}
-        onAdminLogPurchase={store.logPurchase}
-        onAdminUpdatePurchase={store.adminUpdatePurchase}
+        onAdminLogBvEntry={store.logBvEntry}
+        onAdminUpdateBvEntry={store.adminUpdateBvEntry}
         onSaveProduct={store.saveProduct}
         onDeleteProduct={store.deleteProduct}
         onSaveRankRule={store.saveRankRule}
@@ -83,19 +91,19 @@ function AppShell() {
       <MemberWorkspace
         session={store.session}
         allMembers={store.data.members}
-        products={store.data.products}
         purchases={store.data.purchases}
         rankRules={store.data.rankRules}
         notices={store.data.notices}
         settings={store.data.settings}
+        subAdmins={store.data.subAdmins}
         onLogout={store.logout}
         onOpenThemeEditor={openThemeEditor}
         onChangePassword={(currentPassword, newPassword) =>
           store.changeMemberPassword(leaderId, currentPassword, newPassword)
         }
-        onLogPurchase={(input) => store.leaderLogPurchase(leaderId, input)}
-        onUpdatePurchase={(purchaseId, updates) =>
-          store.leaderUpdatePurchase(leaderId, purchaseId, updates)
+        onLogBvEntry={(input) => store.leaderLogBvEntry(leaderId, input)}
+        onUpdateBvEntry={(purchaseId, updates) =>
+          store.leaderUpdateBvEntry(leaderId, purchaseId, updates)
         }
         onAddDownlineMember={store.addMember}
         onUpdateDownlineMember={(targetMemberId, updates) =>

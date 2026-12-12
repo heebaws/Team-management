@@ -5,9 +5,9 @@ import {
   ChevronRight,
   GitBranch,
   Plus,
+  PlusCircle,
   RotateCcw,
   Search,
-  ShoppingBag,
   Users,
 } from 'lucide-react';
 import type { BranchNumber, Member } from '../types/business';
@@ -17,7 +17,7 @@ interface BinaryTreeViewProps {
   initialRootId: string;
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
-  onAddProductForMember?: (member: Member) => void;
+  onAddBvForMember?: (member: Member) => void;
 }
 
 interface TreeBranchNodeProps {
@@ -28,7 +28,7 @@ interface TreeBranchNodeProps {
   onFocus: (id: string) => void;
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
-  onAddProductForMember?: (member: Member) => void;
+  onAddBvForMember?: (member: Member) => void;
 }
 
 function TreeBranchNode({
@@ -39,7 +39,7 @@ function TreeBranchNode({
   onFocus,
   onSelectProfile,
   onAddUnderMember,
-  onAddProductForMember,
+  onAddBvForMember,
 }: TreeBranchNodeProps) {
   const b1Children = allMembers.filter(
     (m) => m.uplineId === node.id && m.uplineBranch === 1
@@ -93,15 +93,15 @@ function TreeBranchNode({
         <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-slate-500 truncate">{node.teamName}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            {onAddProductForMember && (
+            {onAddBvForMember && (
               <button
                 type="button"
-                onClick={() => onAddProductForMember(node)}
-                aria-label={`Add product for ${node.name}`}
+                onClick={() => onAddBvForMember(node)}
+                aria-label={`Add BV for ${node.name}`}
                 className="px-2 py-1 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded flex items-center gap-1 whitespace-nowrap"
               >
-                <ShoppingBag className="w-3 h-3 text-emerald-700" />
-                Product
+                <PlusCircle className="w-3 h-3 text-emerald-700" />
+                Add BV
               </button>
             )}
             <button
@@ -148,7 +148,7 @@ function TreeBranchNode({
                   onFocus={onFocus}
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
-                  onAddProductForMember={onAddProductForMember}
+                  onAddBvForMember={onAddBvForMember}
                 />
               ))
             )}
@@ -178,7 +178,7 @@ function TreeBranchNode({
                   onFocus={onFocus}
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
-                  onAddProductForMember={onAddProductForMember}
+                  onAddBvForMember={onAddBvForMember}
                 />
               ))
             )}
@@ -194,7 +194,7 @@ export function BinaryTreeView({
   initialRootId,
   onSelectProfile,
   onAddUnderMember,
-  onAddProductForMember,
+  onAddBvForMember,
 }: BinaryTreeViewProps) {
   const [focusId, setFocusId] = useState(initialRootId);
   const [treeJumpQuery, setTreeJumpQuery] = useState('');
@@ -330,14 +330,14 @@ export function BinaryTreeView({
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {onAddProductForMember && (
+              {onAddBvForMember && (
                 <button
                   type="button"
-                  onClick={() => onAddProductForMember(focusMember)}
+                  onClick={() => onAddBvForMember(focusMember)}
                   className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  Add Product
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  Add BV
                 </button>
               )}
               {focusMember.uplineId && focusMember.id !== initialRootId && (
@@ -456,7 +456,7 @@ export function BinaryTreeView({
                       onFocus={(id) => setFocusId(id)}
                       onSelectProfile={onSelectProfile}
                       onAddUnderMember={onAddUnderMember}
-                      onAddProductForMember={onAddProductForMember}
+                      onAddBvForMember={onAddBvForMember}
                     />
                   ))}
                 </div>

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BranchNumber, Member, RankRule } from '../types/business';
+import { DEFAULT_USER_PASSWORD } from '../utils/treeLogic';
 
 interface MemberFormModalProps {
   open: boolean;
@@ -30,6 +31,9 @@ interface MemberFormModalProps {
     uplineBranch: BranchNumber;
     remarks: string;
     pinCode: string;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   onSubmitEdit: (
     memberId: string,
@@ -66,7 +70,10 @@ export function MemberFormModal({
   const [uplineId, setUplineId] = useState(defaultUplineId);
   const [uplineBranch, setUplineBranch] = useState<BranchNumber>(defaultBranch);
   const [remarks, setRemarks] = useState('');
-  const [pinCode, setPinCode] = useState('password');
+  const [pinCode, setPinCode] = useState(DEFAULT_USER_PASSWORD);
+  const [initialPersonalBv, setInitialPersonalBv] = useState('');
+  const [initialBranch1Bv, setInitialBranch1Bv] = useState('');
+  const [initialBranch2Bv, setInitialBranch2Bv] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [rankLevel, setRankLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +93,9 @@ export function MemberFormModal({
       setRemarks(editingMember.remarks);
       setPinCode(editingMember.pinCode);
       setRankLevel(editingMember.rankLevel);
+      setInitialPersonalBv('');
+      setInitialBranch1Bv('');
+      setInitialBranch2Bv('');
     } else {
       const nextNum = availableUplines.length + 101;
       setMemberCode(`HB-${String(nextNum).padStart(3, '0')}`);
@@ -96,8 +106,11 @@ export function MemberFormModal({
       setUplineId(defaultUplineId);
       setUplineBranch(defaultBranch);
       setRemarks('');
-      setPinCode('password');
+      setPinCode(DEFAULT_USER_PASSWORD);
       setRankLevel(0);
+      setInitialPersonalBv('');
+      setInitialBranch1Bv('');
+      setInitialBranch2Bv('');
     }
   }, [availableUplines, defaultBranch, defaultUplineId, editingMember, open]);
 
@@ -142,6 +155,9 @@ export function MemberFormModal({
           uplineBranch,
           remarks,
           pinCode,
+          initialPersonalBv: Number(initialPersonalBv) || 0,
+          initialBranch1Bv: Number(initialBranch1Bv) || 0,
+          initialBranch2Bv: Number(initialBranch2Bv) || 0,
         });
         if (!res.ok) {
           setError(res.error || 'Could not add member.');
@@ -360,6 +376,75 @@ export function MemberFormModal({
                       Branch {branch}
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!editingMember && (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">
+                  Starting BV (Optional)
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  If adding an existing member later, enter their current Main ID, Branch 1, and Branch 2 BV.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="member-form-init-personal"
+                    className="block text-[11px] font-medium text-slate-700 mb-1"
+                  >
+                    Main ID (Personal) BV
+                  </label>
+                  <input
+                    id="member-form-init-personal"
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={initialPersonalBv}
+                    onChange={(e) => setInitialPersonalBv(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="member-form-init-b1"
+                    className="block text-[11px] font-medium text-slate-700 mb-1"
+                  >
+                    Branch 1 BV
+                  </label>
+                  <input
+                    id="member-form-init-b1"
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={initialBranch1Bv}
+                    onChange={(e) => setInitialBranch1Bv(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="member-form-init-b2"
+                    className="block text-[11px] font-medium text-slate-700 mb-1"
+                  >
+                    Branch 2 BV
+                  </label>
+                  <input
+                    id="member-form-init-b2"
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={initialBranch2Bv}
+                    onChange={(e) => setInitialBranch2Bv(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-lg bg-white"
+                  />
                 </div>
               </div>
             </div>

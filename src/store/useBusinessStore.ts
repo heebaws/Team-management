@@ -17,17 +17,22 @@ import type {
   ActiveSession,
   BranchNumber,
   BusinessSettings,
+  BvCreditTarget,
   Member,
   Notice,
   Product,
   Purchase,
   RankRule,
   Settlement,
+  SubAdmin,
 } from '../types/business';
 import {
   applyBvDeltaToTree,
   buildAncestorChain,
+  computeInitialMemberBvAndRank,
+  DEFAULT_USER_PASSWORD,
   findMemberForLogin,
+  getBvTargetLabel,
   hasMemberIdentifierMatch,
   isMemberInLeaderScope,
   recomputeAllRanks,
@@ -66,6 +71,7 @@ interface WorkspaceData {
   notices: Notice[];
   settlements: Settlement[];
   settings: BusinessSettings;
+  subAdmins: SubAdmin[];
 }
 
 function isLegacyRankChart(rankRules: RankRule[] | undefined): boolean {
@@ -92,13 +98,23 @@ function loadDemoWorkspace(): WorkspaceData {
       if (parsed && Array.isArray(parsed.members) && parsed.members.length > 0) {
         let changed = false;
         let nextMembers = parsed.members.map((m) => {
-          if (isLegacyStarterPin(m.id, m.pinCode)) {
+          if (isLegacyStarterPin(m.id, m.pinCode) || m.pinCode === 'password') {
             changed = true;
-            return { ...m, pinCode: 'password' };
+            return { ...m, pinCode: DEFAULT_USER_PASSWORD };
           }
           return m;
         });
         let nextRankRules = parsed.rankRules;
+        const nextSubAdmins = Array.isArray(parsed.subAdmins) ? parsed.subAdmins : [];
+        if (!Array.isArray(parsed.subAdmins)) {
+          changed = true;
+        }
+        const nextSettings: BusinessSettings = parsed.settings?.appName
+          ? parsed.settings
+          : { ...(parsed.settings || DEFAULT_SETTINGS), appName: DEFAULT_SETTINGS.appName };
+        if (!parsed.settings?.appName) {
+          changed = true;
+        }
 
         if (isLegacyRankChart(parsed.rankRules)) {
           const now = new Date().toISOString();
@@ -110,7 +126,7 @@ function loadDemoWorkspace(): WorkspaceData {
           const recomputed = recomputeAllRanks(
             resetMembers,
             STARTER_RANK_RULES,
-            parsed.settings?.rankBasis || DEFAULT_SETTINGS.rankBasis,
+            nextSettings.rankBasis || DEFAULT_SETTINGS.rankBasis,
             now
           );
           nextMembers = recomputed.updatedMembers;
@@ -123,6 +139,8 @@ function loadDemoWorkspace(): WorkspaceData {
             ...parsed,
             rankRules: nextRankRules,
             members: nextMembers,
+            settings: nextSettings,
+            subAdmins: nextSubAdmins,
           };
           saveDemoWorkspace(upgraded);
           return upgraded;
@@ -166,9 +184,11 @@ export function useBusinessStore() {
       if (params.get('autostart') === '1') {
         return {
           mode: 'demo',
-          role: 'admin',
+          role: 'super_admin',
           memberId: 'hb-001',
-          displayName: 'Swabeeh VM (Admin)',
+          subAdminId: null,
+          scopedMemberId: null,
+          displayName: 'Swabeeh VM (Super Admin)',
           email: ADMIN_EMAIL,
           uid: null,
         };
@@ -335,6 +355,7 @@ export function useBusinessStore() {
         notices,
         settlements,
         settings,
+        subAdmins: [],
       });
 
       if (!isAdminUser && linkedMemberId && !memberMap.has(linkedMemberId)) {
@@ -377,9 +398,11 @@ export function useBusinessStore() {
         setCloudError(null);
         setSession({
           mode: 'demo',
-          role: 'admin',
+          role: 'super_admin',
           memberId: localData.settings.rootMemberId,
-          displayName: `${json.username || username} (Admin)`,
+          subAdminId: null,
+          scopedMemberId: null,
+          displayName: `${json.username || username} (Super Admin)`,
           email: null,
           uid: null,
         });
@@ -415,6 +438,8 @@ export function useBusinessStore() {
           mode: 'demo',
           role: 'member',
           memberId: foundMember.id,
+          subAdminId: null,
+          scopedMemberId: null,
           displayName: foundMember.name,
           email: null,
           uid: null,
@@ -435,12 +460,38 @@ export function useBusinessStore() {
       }
 
       const localData = loadDemoWorkspace();
-      const matchesAdminName =
+      const matchesSuperAdminName =
         authStatus.adminConfigured &&
         cleanUser.toLowerCase() === authStatus.adminUsername.toLowerCase();
 
-      // Check direct Leader / Member login first unless the configured Admin username was entered
-      if (!matchesAdminName) {
+      // 1. Check Delegated Sub-Admins created by Super Admin (unless Super Admin username entered)
+      if (!matchesSuperAdminName) {
+        const subAdminMatch = (localData.subAdmins || []).find(
+          (sa) => sa.username.trim().toLowerCase() === cleanUser.toLowerCase()
+        );
+        if (subAdminMatch) {
+          if (subAdminMatch.password === password) {
+            setData(localData);
+            setAdminToken(null);
+            setStaticAdminMode(false);
+            setCloudEmpty(false);
+            setCloudError(null);
+            setSession({
+              mode: 'demo',
+              role: 'admin',
+              memberId: subAdminMatch.scopedMemberId || localData.settings.rootMemberId,
+              subAdminId: subAdminMatch.id,
+              scopedMemberId: subAdminMatch.scopedMemberId,
+              displayName: `${subAdminMatch.displayName} (Admin)`,
+              email: null,
+              uid: null,
+            });
+            return { ok: true };
+          }
+          return { ok: false, error: 'Incorrect password.' };
+        }
+
+        // 2. Check direct Leader / Member login
         const foundMember = findMemberForLogin(
           localData.members,
           cleanUser,
@@ -457,6 +508,8 @@ export function useBusinessStore() {
             mode: 'demo',
             role: 'member',
             memberId: foundMember.id,
+            subAdminId: null,
+            scopedMemberId: null,
             displayName: foundMember.name,
             email: null,
             uid: null,
@@ -493,9 +546,11 @@ export function useBusinessStore() {
             setCloudError(null);
             setSession({
               mode: 'demo',
-              role: 'admin',
+              role: 'super_admin',
               memberId: localData.settings.rootMemberId,
-              displayName: `${json.username || cleanUser} (Admin)`,
+              subAdminId: null,
+              scopedMemberId: null,
+              displayName: `${json.username || cleanUser} (Super Admin)`,
               email: null,
               uid: null,
             });
@@ -523,9 +578,11 @@ export function useBusinessStore() {
           setCloudError(null);
           setSession({
             mode: 'demo',
-            role: 'admin',
+            role: 'super_admin',
             memberId: localData.settings.rootMemberId,
-            displayName: `${staticCred.username} (Admin)`,
+            subAdminId: null,
+            scopedMemberId: null,
+            displayName: `${staticCred.username} (Super Admin)`,
             email: null,
             uid: null,
           });
@@ -633,9 +690,11 @@ export function useBusinessStore() {
       if (isAdminUser) {
         setSession({
           mode: 'cloud',
-          role: 'admin',
+          role: 'super_admin',
           memberId: 'hb-001',
-          displayName: user.displayName || 'Admin',
+          subAdminId: null,
+          scopedMemberId: null,
+          displayName: user.displayName || 'Super Admin',
           email: user.email,
           uid: user.uid,
         });
@@ -694,10 +753,11 @@ export function useBusinessStore() {
   }, [firebaseUser, session?.mode]);
 
   const resetDemoData = useCallback(() => {
+    if (session?.role !== 'super_admin') return;
     const starter = createStarterDataset();
     saveDemoWorkspace(starter);
     setData(starter);
-  }, []);
+  }, [session?.role]);
 
   const commitWorkspace = useCallback(
     (updater: (prev: WorkspaceData) => WorkspaceData): WorkspaceData => {
@@ -725,6 +785,9 @@ export function useBusinessStore() {
       uplineBranch: BranchNumber;
       remarks: string;
       pinCode: string;
+      initialPersonalBv?: number;
+      initialBranch1Bv?: number;
+      initialBranch2Bv?: number;
       ownerUid?: string;
     }): Promise<{ ok: boolean; error?: string; member?: Member }> => {
       const code = input.memberCode.trim().toUpperCase();
@@ -740,8 +803,24 @@ export function useBusinessStore() {
         return { ok: false, error: 'Selected upline member could not be found.' };
       }
 
+      if (session?.role === 'admin' && session.scopedMemberId) {
+        if (!isMemberInLeaderScope(data.members, session.scopedMemberId, upline.id, true)) {
+          return { ok: false, error: 'Upline must be inside your assigned admin team.' };
+        }
+      }
+
       const now = new Date().toISOString();
       const chain = buildAncestorChain(data.members, upline.id);
+      const initialBv = computeInitialMemberBvAndRank(
+        {
+          personalBv: input.initialPersonalBv,
+          branch1Bv: input.initialBranch1Bv,
+          branch2Bv: input.initialBranch2Bv,
+        },
+        data.rankRules,
+        data.settings.rankBasis
+      );
+
       const newMember: Member = {
         id: code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || makeId('hb'),
         memberCode: code,
@@ -753,16 +832,16 @@ export function useBusinessStore() {
         ancestorIds: chain.ancestorIds,
         ancestorUids: chain.ancestorUids,
         ownerUid: (input.ownerUid || '').trim(),
-        personalBv: 0,
-        branch1TotalBv: 0,
-        branch2TotalBv: 0,
-        branch1ActiveBv: 0,
-        branch2ActiveBv: 0,
+        personalBv: initialBv.personalBv,
+        branch1TotalBv: initialBv.branch1TotalBv,
+        branch2TotalBv: initialBv.branch2TotalBv,
+        branch1ActiveBv: initialBv.branch1ActiveBv,
+        branch2ActiveBv: initialBv.branch2ActiveBv,
         totalPaidIncome: 0,
-        rankLevel: 0,
-        rankName: 'Starter',
+        rankLevel: initialBv.rankLevel,
+        rankName: initialBv.rankName,
         remarks: input.remarks.trim(),
-        pinCode: input.pinCode.trim() || 'password',
+        pinCode: input.pinCode.trim() || DEFAULT_USER_PASSWORD,
         createdAt: now,
         updatedAt: now,
       };
@@ -780,7 +859,15 @@ export function useBusinessStore() {
 
       return { ok: true, member: newMember };
     },
-    [commitWorkspace, data.members, session?.mode]
+    [
+      commitWorkspace,
+      data.members,
+      data.rankRules,
+      data.settings.rankBasis,
+      session?.mode,
+      session?.role,
+      session?.scopedMemberId,
+    ]
   );
 
   const updateMember = useCallback(
@@ -841,41 +928,51 @@ export function useBusinessStore() {
     [commitWorkspace, data.members, session?.mode]
   );
 
-  // --- Purchase Logging & Admin Edit/Reject ---
-  const logPurchase = useCallback(
+  // --- Direct BV Logging & Ledger Edit/Reject ---
+  const logBvEntry = useCallback(
     async (input: {
       memberId: string;
-      productId: string;
-      quantity: number;
+      creditTarget: BvCreditTarget;
+      bv: number;
       notes?: string;
     }): Promise<{ ok: boolean; error?: string }> => {
       const member = data.members.find((m) => m.id === input.memberId);
-      const product = data.products.find((p) => p.id === input.productId);
       if (!member) return { ok: false, error: 'Member not found.' };
-      if (!product) return { ok: false, error: 'Select a valid product.' };
-      const qty = Math.floor(Number(input.quantity));
-      if (!Number.isFinite(qty) || qty < 1) {
-        return { ok: false, error: 'Quantity must be at least 1.' };
+
+      if (session?.role === 'admin' && session.scopedMemberId) {
+        if (!isMemberInLeaderScope(data.members, session.scopedMemberId, member.id, true)) {
+          return { ok: false, error: 'You can only add BV for members under your assigned team.' };
+        }
       }
 
-      const now = new Date().toISOString();
-      const totalBv = Number((product.bv * qty).toFixed(2));
-      const totalPrice = Number((product.price * qty).toFixed(2));
+      const rawBv = Number(input.bv);
+      if (!Number.isFinite(rawBv) || rawBv <= 0) {
+        return { ok: false, error: 'Enter a valid BV amount greater than 0.' };
+      }
+      const cleanBv = Number(rawBv.toFixed(2));
+      const creditTarget: BvCreditTarget =
+        input.creditTarget === 'branch1' || input.creditTarget === 'branch2'
+          ? input.creditTarget
+          : 'personal';
 
-      const purchase: Purchase = {
-        id: makeId('pur'),
+      const now = new Date().toISOString();
+      const targetLabel = getBvTargetLabel(creditTarget);
+
+      const entry: Purchase = {
+        id: makeId('bv'),
         memberId: member.id,
         memberCode: member.memberCode,
         memberName: member.name,
         ownerUid: member.ownerUid,
         ancestorUids: member.ancestorUids,
-        productId: product.id,
-        productName: product.name,
-        quantity: qty,
-        unitPrice: product.price,
-        unitBv: product.bv,
-        totalPrice,
-        totalBv,
+        productId: `bv-${creditTarget}`,
+        productName: targetLabel,
+        creditTarget,
+        quantity: 1,
+        unitPrice: 0,
+        unitBv: cleanBv,
+        totalPrice: 0,
+        totalBv: cleanBv,
         status: 'confirmed',
         notes: (input.notes || '').trim(),
         createdAt: now,
@@ -885,79 +982,143 @@ export function useBusinessStore() {
       const { updatedMembers, touchedIds } = applyBvDeltaToTree(
         data.members,
         member.id,
-        totalBv,
+        cleanBv,
         data.rankRules,
         data.settings.rankBasis,
-        now
+        now,
+        creditTarget
       );
 
       if (session?.mode === 'cloud') {
         const batch = writeBatch(db);
-        batch.set(doc(db, 'purchases', purchase.id), purchase);
+        batch.set(doc(db, 'purchases', entry.id), entry);
         for (const tid of touchedIds) {
           const m = updatedMembers.find((item) => item.id === tid);
           if (m) batch.set(doc(db, 'members', tid), m);
         }
         await batch.commit().catch((e) =>
-          handleFirestoreError(e, OperationType.WRITE, `purchases/${purchase.id}`)
+          handleFirestoreError(e, OperationType.WRITE, `purchases/${entry.id}`)
         );
       }
 
       commitWorkspace((prev) => ({
         ...prev,
         members: updatedMembers,
-        purchases: [purchase, ...prev.purchases],
+        purchases: [entry, ...prev.purchases],
       }));
 
       return { ok: true };
     },
-    [commitWorkspace, data.members, data.products, data.rankRules, data.settings.rankBasis, session?.mode]
+    [
+      commitWorkspace,
+      data.members,
+      data.rankRules,
+      data.settings.rankBasis,
+      session?.mode,
+      session?.role,
+      session?.scopedMemberId,
+    ]
   );
 
-  const adminUpdatePurchase = useCallback(
+  const adminUpdateBvEntry = useCallback(
     async (
       purchaseId: string,
-      updates: { quantity: number; status: 'confirmed' | 'rejected'; notes: string }
+      updates: {
+        bv: number;
+        creditTarget: BvCreditTarget;
+        status: 'confirmed' | 'rejected';
+        notes: string;
+      }
     ): Promise<{ ok: boolean; error?: string }> => {
       const existing = data.purchases.find((p) => p.id === purchaseId);
-      if (!existing) return { ok: false, error: 'Purchase entry not found.' };
+      if (!existing) return { ok: false, error: 'BV entry not found.' };
 
-      const qty = Math.floor(Number(updates.quantity));
-      if (!Number.isFinite(qty) || qty < 1) {
-        return { ok: false, error: 'Quantity must be at least 1.' };
+      if (session?.role === 'admin' && session.scopedMemberId) {
+        if (!isMemberInLeaderScope(data.members, session.scopedMemberId, existing.memberId, true)) {
+          return { ok: false, error: 'You can only edit BV entries under your assigned team.' };
+        }
       }
+
+      const cleanBv = Number(Number(updates.bv).toFixed(2));
+      if (!Number.isFinite(cleanBv) || cleanBv <= 0) {
+        return { ok: false, error: 'BV amount must be greater than 0.' };
+      }
+
+      const oldTarget: BvCreditTarget = existing.creditTarget ?? 'personal';
+      const newTarget: BvCreditTarget =
+        updates.creditTarget === 'branch1' || updates.creditTarget === 'branch2'
+          ? updates.creditTarget
+          : 'personal';
 
       const now = new Date().toISOString();
       const oldEffectiveBv = existing.status === 'confirmed' ? existing.totalBv : 0;
-      const newTotalBv = Number((existing.unitBv * qty).toFixed(2));
-      const newTotalPrice = Number((existing.unitPrice * qty).toFixed(2));
-      const newEffectiveBv = updates.status === 'confirmed' ? newTotalBv : 0;
-      const deltaBv = Number((newEffectiveBv - oldEffectiveBv).toFixed(2));
+      const newEffectiveBv = updates.status === 'confirmed' ? cleanBv : 0;
+
+      let workingMembers = data.members;
+      const allTouched = new Set<string>();
+
+      if (oldTarget === newTarget) {
+        const deltaBv = Number((newEffectiveBv - oldEffectiveBv).toFixed(2));
+        const res = applyBvDeltaToTree(
+          workingMembers,
+          existing.memberId,
+          deltaBv,
+          data.rankRules,
+          data.settings.rankBasis,
+          now,
+          newTarget
+        );
+        workingMembers = res.updatedMembers;
+        res.touchedIds.forEach((id) => allTouched.add(id));
+      } else {
+        if (oldEffectiveBv > 0) {
+          const rev = applyBvDeltaToTree(
+            workingMembers,
+            existing.memberId,
+            -oldEffectiveBv,
+            data.rankRules,
+            data.settings.rankBasis,
+            now,
+            oldTarget
+          );
+          workingMembers = rev.updatedMembers;
+          rev.touchedIds.forEach((id) => allTouched.add(id));
+        }
+        if (newEffectiveBv > 0) {
+          const app = applyBvDeltaToTree(
+            workingMembers,
+            existing.memberId,
+            newEffectiveBv,
+            data.rankRules,
+            data.settings.rankBasis,
+            now,
+            newTarget
+          );
+          workingMembers = app.updatedMembers;
+          app.touchedIds.forEach((id) => allTouched.add(id));
+        }
+      }
 
       const updatedPurchase: Purchase = {
         ...existing,
-        quantity: qty,
-        totalBv: newTotalBv,
-        totalPrice: newTotalPrice,
+        productId: `bv-${newTarget}`,
+        productName: getBvTargetLabel(newTarget),
+        creditTarget: newTarget,
+        quantity: 1,
+        unitBv: cleanBv,
+        totalBv: cleanBv,
+        unitPrice: 0,
+        totalPrice: 0,
         status: updates.status,
         notes: updates.notes.trim(),
         updatedAt: now,
       };
 
-      const { updatedMembers, touchedIds } = applyBvDeltaToTree(
-        data.members,
-        existing.memberId,
-        deltaBv,
-        data.rankRules,
-        data.settings.rankBasis,
-        now
-      );
-
       if (session?.mode === 'cloud') {
         const batch = writeBatch(db);
         batch.set(doc(db, 'purchases', purchaseId), updatedPurchase);
-        for (const tid of touchedIds) {
-          const m = updatedMembers.find((item) => item.id === tid);
+        for (const tid of allTouched) {
+          const m = workingMembers.find((item) => item.id === tid);
           if (m) batch.set(doc(db, 'members', tid), m);
         }
         await batch.commit().catch((e) =>
@@ -967,16 +1128,25 @@ export function useBusinessStore() {
 
       commitWorkspace((prev) => ({
         ...prev,
-        members: updatedMembers,
+        members: workingMembers,
         purchases: prev.purchases.map((p) => (p.id === purchaseId ? updatedPurchase : p)),
       }));
 
       return { ok: true };
     },
-    [commitWorkspace, data.members, data.purchases, data.rankRules, data.settings.rankBasis, session?.mode]
+    [
+      commitWorkspace,
+      data.members,
+      data.purchases,
+      data.rankRules,
+      data.settings.rankBasis,
+      session?.mode,
+      session?.role,
+      session?.scopedMemberId,
+    ]
   );
 
-  // --- Leader Authority & Password Management ---
+  // --- Leader & Sub-Admin Authority, Password & App Name Management ---
   const changeMemberPassword = useCallback(
     async (
       memberId: string,
@@ -1012,6 +1182,179 @@ export function useBusinessStore() {
     [commitWorkspace, data.members, session?.mode]
   );
 
+  const changeSubAdminPassword = useCallback(
+    async (
+      subAdminId: string,
+      currentPassword: string,
+      newPassword: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const existing = data.subAdmins.find((a) => a.id === subAdminId);
+      if (!existing) return { ok: false, error: 'Admin account not found.' };
+      if (existing.password !== currentPassword) {
+        return { ok: false, error: 'Current password is incorrect.' };
+      }
+      const trimmed = newPassword.trim();
+      if (trimmed.length < 4 || trimmed.length > 64) {
+        return { ok: false, error: 'New password must be 4 to 64 characters.' };
+      }
+      const now = new Date().toISOString();
+      const updated: SubAdmin = {
+        ...existing,
+        password: trimmed,
+        updatedAt: now,
+      };
+      commitWorkspace((prev) => ({
+        ...prev,
+        subAdmins: prev.subAdmins.map((a) => (a.id === subAdminId ? updated : a)),
+      }));
+      return { ok: true };
+    },
+    [commitWorkspace, data.subAdmins]
+  );
+
+  const addSubAdmin = useCallback(
+    async (input: {
+      username: string;
+      displayName: string;
+      password: string;
+      scopedMemberId: string | null;
+      appName: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.role !== 'super_admin') {
+        return { ok: false, error: 'Only Super Admin can add or manage admins.' };
+      }
+      const username = input.username.trim();
+      const displayName = input.displayName.trim();
+      const password = (input.password || DEFAULT_USER_PASSWORD).trim();
+      const appName = input.appName.trim() || data.settings.appName || 'Heebaws';
+
+      if (username.length < 2 || !/^[a-zA-Z0-9._@-]+$/.test(username)) {
+        return { ok: false, error: 'Username must be at least 2 valid characters (letters, numbers, ., _, @, -).' };
+      }
+      if (!displayName) {
+        return { ok: false, error: 'Admin name is required.' };
+      }
+      if (password.length < 4 || password.length > 64) {
+        return { ok: false, error: 'Password must be 4 to 64 characters.' };
+      }
+      if (username.toLowerCase() === authStatus.adminUsername.toLowerCase()) {
+        return { ok: false, error: 'That username is reserved for the Super Admin.' };
+      }
+      if (data.subAdmins.some((a) => a.username.toLowerCase() === username.toLowerCase())) {
+        return { ok: false, error: `Admin username "${username}" already exists.` };
+      }
+
+      const now = new Date().toISOString();
+      const subAdmin: SubAdmin = {
+        id: makeId('adm'),
+        username,
+        displayName,
+        password,
+        scopedMemberId: input.scopedMemberId || null,
+        appName,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      commitWorkspace((prev) => ({
+        ...prev,
+        subAdmins: [subAdmin, ...prev.subAdmins],
+      }));
+      return { ok: true };
+    },
+    [authStatus.adminUsername, commitWorkspace, data.settings.appName, data.subAdmins, session?.role]
+  );
+
+  const updateSubAdmin = useCallback(
+    async (
+      subAdminId: string,
+      updates: {
+        displayName: string;
+        password?: string;
+        scopedMemberId: string | null;
+        appName: string;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.role !== 'super_admin') {
+        return { ok: false, error: 'Only Super Admin can manage admins.' };
+      }
+      const existing = data.subAdmins.find((a) => a.id === subAdminId);
+      if (!existing) return { ok: false, error: 'Admin account not found.' };
+      const displayName = updates.displayName.trim();
+      if (!displayName) return { ok: false, error: 'Admin name is required.' };
+      const nextPass = updates.password !== undefined && updates.password.trim()
+        ? updates.password.trim()
+        : existing.password;
+      if (nextPass.length < 4 || nextPass.length > 64) {
+        return { ok: false, error: 'Password must be 4 to 64 characters.' };
+      }
+      const now = new Date().toISOString();
+      const updated: SubAdmin = {
+        ...existing,
+        displayName,
+        password: nextPass,
+        scopedMemberId: updates.scopedMemberId || null,
+        appName: updates.appName.trim() || data.settings.appName || 'Heebaws',
+        updatedAt: now,
+      };
+      commitWorkspace((prev) => ({
+        ...prev,
+        subAdmins: prev.subAdmins.map((a) => (a.id === subAdminId ? updated : a)),
+      }));
+      return { ok: true };
+    },
+    [commitWorkspace, data.settings.appName, data.subAdmins, session?.role]
+  );
+
+  const deleteSubAdmin = useCallback(
+    async (subAdminId: string) => {
+      if (session?.role !== 'super_admin') return;
+      commitWorkspace((prev) => ({
+        ...prev,
+        subAdmins: prev.subAdmins.filter((a) => a.id !== subAdminId),
+      }));
+    },
+    [commitWorkspace, session?.role]
+  );
+
+  const updateAppName = useCallback(
+    async (nextName: string): Promise<{ ok: boolean; error?: string }> => {
+      const clean = nextName.trim();
+      if (clean.length < 2 || clean.length > 60) {
+        return { ok: false, error: 'App name must be between 2 and 60 characters.' };
+      }
+      const now = new Date().toISOString();
+      if (session?.role === 'admin' && session.subAdminId) {
+        commitWorkspace((prev) => ({
+          ...prev,
+          subAdmins: prev.subAdmins.map((a) =>
+            a.id === session.subAdminId ? { ...a, appName: clean, updatedAt: now } : a
+          ),
+        }));
+        return { ok: true };
+      }
+      if (session?.role === 'super_admin') {
+        const nextSettings: BusinessSettings = {
+          ...data.settings,
+          appName: clean,
+          updatedAt: now,
+        };
+        if (session?.mode === 'cloud') {
+          await setDoc(doc(db, 'settings', 'global'), nextSettings).catch((e) =>
+            handleFirestoreError(e, OperationType.UPDATE, 'settings/global')
+          );
+        }
+        commitWorkspace((prev) => ({
+          ...prev,
+          settings: nextSettings,
+        }));
+        return { ok: true };
+      }
+      return { ok: false, error: 'Only admins can update the app display name.' };
+    },
+    [commitWorkspace, data.settings, session?.mode, session?.role, session?.subAdminId]
+  );
+
   const leaderUpdateMember = useCallback(
     async (
       leaderId: string,
@@ -1045,36 +1388,41 @@ export function useBusinessStore() {
     [data.members, updateMember]
   );
 
-  const leaderLogPurchase = useCallback(
+  const leaderLogBvEntry = useCallback(
     async (
       leaderId: string,
-      input: { memberId: string; productId: string; quantity: number; notes?: string }
+      input: { memberId: string; creditTarget: BvCreditTarget; bv: number; notes?: string }
     ): Promise<{ ok: boolean; error?: string }> => {
       if (!isMemberInLeaderScope(data.members, leaderId, input.memberId, true)) {
-        return { ok: false, error: 'You can only log purchases for yourself or your downline team.' };
+        return { ok: false, error: 'You can only log BV for yourself or your downline team.' };
       }
-      return logPurchase(input);
+      return logBvEntry(input);
     },
-    [data.members, logPurchase]
+    [data.members, logBvEntry]
   );
 
-  const leaderUpdatePurchase = useCallback(
+  const leaderUpdateBvEntry = useCallback(
     async (
       leaderId: string,
       purchaseId: string,
-      updates: { quantity: number; status: 'confirmed' | 'rejected'; notes: string }
+      updates: {
+        bv: number;
+        creditTarget: BvCreditTarget;
+        status: 'confirmed' | 'rejected';
+        notes: string;
+      }
     ): Promise<{ ok: boolean; error?: string }> => {
       const existing = data.purchases.find((p) => p.id === purchaseId);
-      if (!existing) return { ok: false, error: 'Purchase entry not found.' };
+      if (!existing) return { ok: false, error: 'BV entry not found.' };
       if (!isMemberInLeaderScope(data.members, leaderId, existing.memberId, true)) {
-        return { ok: false, error: 'You can only edit purchases for yourself or your downline team.' };
+        return { ok: false, error: 'You can only edit BV entries for yourself or your downline team.' };
       }
-      return adminUpdatePurchase(purchaseId, updates);
+      return adminUpdateBvEntry(purchaseId, updates);
     },
-    [adminUpdatePurchase, data.members, data.purchases]
+    [adminUpdateBvEntry, data.members, data.purchases]
   );
 
-  // --- Products CRUD ---
+  // --- Products CRUD (Super Admin only) ---
   const saveProduct = useCallback(
     async (input: {
       id?: string;
@@ -1085,6 +1433,9 @@ export function useBusinessStore() {
       bv: number;
       active: boolean;
     }): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.role !== 'super_admin') {
+        return { ok: false, error: 'Only Super Admin can manage products.' };
+      }
       if (!input.sku.trim() || !input.name.trim()) {
         return { ok: false, error: 'Product SKU and name are required.' };
       }
@@ -1125,6 +1476,7 @@ export function useBusinessStore() {
 
   const deleteProduct = useCallback(
     async (productId: string) => {
+      if (session?.role !== 'super_admin') return;
       if (session?.mode === 'cloud') {
         await deleteDoc(doc(db, 'products', productId)).catch((e) =>
           handleFirestoreError(e, OperationType.DELETE, `products/${productId}`)
@@ -1135,10 +1487,10 @@ export function useBusinessStore() {
         products: prev.products.filter((p) => p.id !== productId),
       }));
     },
-    [commitWorkspace, session?.mode]
+    [commitWorkspace, session?.mode, session?.role]
   );
 
-  // --- Rank Rules & Business Settings ---
+  // --- Rank Rules & Business Settings (Super Admin only) ---
   const saveRankRule = useCallback(
     async (input: {
       id?: string;
@@ -1147,6 +1499,9 @@ export function useBusinessStore() {
       minBv: number;
       rewardNote: string;
     }): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.role !== 'super_admin') {
+        return { ok: false, error: 'Only Super Admin can manage rank rules.' };
+      }
       if (!input.name.trim() || input.level < 1 || input.minBv < 0) {
         return { ok: false, error: 'Enter a valid rank level, name, and minimum BV.' };
       }
@@ -1198,6 +1553,7 @@ export function useBusinessStore() {
 
   const deleteRankRule = useCallback(
     async (rankId: string) => {
+      if (session?.role !== 'super_admin') return;
       if (session?.mode === 'cloud') {
         await deleteDoc(doc(db, 'ranks', rankId)).catch((e) =>
           handleFirestoreError(e, OperationType.DELETE, `ranks/${rankId}`)
@@ -1208,11 +1564,12 @@ export function useBusinessStore() {
         rankRules: prev.rankRules.filter((r) => r.id !== rankId),
       }));
     },
-    [commitWorkspace, session?.mode]
+    [commitWorkspace, session?.mode, session?.role]
   );
 
   const updateBusinessSettings = useCallback(
     async (updates: Partial<BusinessSettings>) => {
+      if (session?.role !== 'super_admin') return;
       const now = new Date().toISOString();
       const nextSettings: BusinessSettings = {
         ...data.settings,
@@ -1244,12 +1601,15 @@ export function useBusinessStore() {
         members: updatedMembers,
       }));
     },
-    [commitWorkspace, data.members, data.rankRules, data.settings, session?.mode]
+    [commitWorkspace, data.members, data.rankRules, data.settings, session?.mode, session?.role]
   );
 
-  // --- Weekly Carry-Forward Payout Settlement ---
+  // --- Weekly Carry-Forward Payout Settlement (Super Admin only) ---
   const runWeeklySettlement = useCallback(
     async (cycleLabel: string): Promise<{ count: number; totalPaid: number }> => {
+      if (session?.role !== 'super_admin') {
+        return { count: 0, totalPaid: 0 };
+      }
       const now = new Date().toISOString();
       const label = cycleLabel.trim() || `Weekly Cycle ${now.slice(0, 10)}`;
       const { updatedMembers, touchedIds, settlements } = settleWeeklyPayouts(
@@ -1361,7 +1721,12 @@ export function useBusinessStore() {
     loginAsMember,
     loginWithCredentials,
     changeAdminPassword,
+    changeSubAdminPassword,
     changeMemberPassword,
+    addSubAdmin,
+    updateSubAdmin,
+    deleteSubAdmin,
+    updateAppName,
     signInAdminWithGoogle,
     logout,
     seedCloudWorkspace,
@@ -1369,10 +1734,10 @@ export function useBusinessStore() {
     addMember,
     updateMember,
     leaderUpdateMember,
-    logPurchase,
-    leaderLogPurchase,
-    adminUpdatePurchase,
-    leaderUpdatePurchase,
+    logBvEntry,
+    leaderLogBvEntry,
+    adminUpdateBvEntry,
+    leaderUpdateBvEntry,
     saveProduct,
     deleteProduct,
     saveRankRule,

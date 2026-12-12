@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { FileDown, Pencil, ShoppingBag, TrendingUp, Users, X } from 'lucide-react';
+import { FileDown, Pencil, PlusCircle, Receipt, TrendingUp, Users, X } from 'lucide-react';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
-import { computePayoutPreview, getDownlineMembers } from '../utils/treeLogic';
+import { computePayoutPreview, getBvTargetLabel, getDownlineMembers } from '../utils/treeLogic';
 import { exportMemberProfilePdf } from '../utils/pdfExport';
 
 interface MemberProfileDrawerProps {
@@ -11,10 +11,11 @@ interface MemberProfileDrawerProps {
   settings: BusinessSettings;
   canEdit: boolean;
   showPayouts?: boolean;
+  appName?: string;
   onClose: () => void;
   onSelectMember: (member: Member) => void;
   onEditMember: (member: Member) => void;
-  onAddProduct?: (member: Member) => void;
+  onAddBv?: (member: Member) => void;
 }
 
 export function MemberProfileDrawer({
@@ -24,10 +25,11 @@ export function MemberProfileDrawer({
   settings,
   canEdit,
   showPayouts = true,
+  appName,
   onClose,
   onSelectMember,
   onEditMember,
-  onAddProduct,
+  onAddBv,
 }: MemberProfileDrawerProps) {
   const [teamBranchFilter, setTeamBranchFilter] = useState<'all' | '1' | '2'>('all');
 
@@ -90,14 +92,14 @@ export function MemberProfileDrawer({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onAddProduct && (
+            {onAddBv && (
               <button
                 type="button"
-                onClick={() => onAddProduct(member)}
+                onClick={() => onAddBv(member)}
                 className="px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
               >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                Add Product
+                <PlusCircle className="w-3.5 h-3.5" />
+                Add BV
               </button>
             )}
             <button
@@ -109,7 +111,8 @@ export function MemberProfileDrawer({
                   memberPurchases,
                   downline,
                   settings,
-                  showPayouts
+                  showPayouts,
+                  appName
                 )
               }
               className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
@@ -200,7 +203,7 @@ export function MemberProfileDrawer({
                 <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                   {showPayouts
                     ? `Paid: ${settings.currencySymbol}${member.totalPaidIncome.toLocaleString()}`
-                    : `${memberPurchases.filter((p) => p.status === 'confirmed').length} order(s)`}
+                    : `${memberPurchases.filter((p) => p.status === 'confirmed').length} BV entry(ies)`}
                 </p>
               </div>
               {showPayouts ? (
@@ -228,34 +231,34 @@ export function MemberProfileDrawer({
             </div>
           </div>
 
-          {/* Purchases */}
+          {/* BV Entries */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-emerald-700" />
-                Purchases ({memberPurchases.length})
+                <Receipt className="w-4 h-4 text-emerald-700" />
+                BV Entries ({memberPurchases.length})
               </h3>
-              {onAddProduct && (
+              {onAddBv && (
                 <button
                   type="button"
-                  onClick={() => onAddProduct(member)}
+                  onClick={() => onAddBv(member)}
                   className="text-xs font-semibold text-emerald-700 hover:underline"
                 >
-                  + Add Purchase
+                  + Log BV
                 </button>
               )}
             </div>
             {memberPurchases.length === 0 ? (
               <p className="text-sm text-slate-500 py-4 border border-slate-200 rounded-lg px-4">
-                No purchases logged by this member yet.
+                No BV entries logged by this member yet.
               </p>
             ) : (
               <div className="border border-slate-200 rounded-lg overflow-hidden">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <tr>
-                      <th className="py-2.5 px-3 font-medium">Product</th>
-                      <th className="py-2.5 px-3 font-medium text-right">Qty</th>
+                      <th className="py-2.5 px-3 font-medium">Credited To</th>
+                      <th className="py-2.5 px-3 font-medium">Note</th>
                       <th className="py-2.5 px-3 font-medium text-right">BV</th>
                       <th className="py-2.5 px-3 font-medium">Status</th>
                     </tr>
@@ -264,16 +267,16 @@ export function MemberProfileDrawer({
                     {memberPurchases.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50">
                         <td className="py-2.5 px-3 font-medium text-slate-900">
-                          {p.productName}
+                          {getBvTargetLabel(p.creditTarget)}
                           <div className="text-slate-500 font-normal">
                             {new Date(p.createdAt).toLocaleDateString()}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {p.quantity}
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {p.notes || p.productName || '—'}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
-                          {p.totalBv.toLocaleString()}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-emerald-700">
+                          +{p.totalBv.toLocaleString()} BV
                         </td>
                         <td className="py-2.5 px-3">
                           <span

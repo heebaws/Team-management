@@ -41,6 +41,8 @@ export interface Product {
 
 export type PurchaseStatus = 'confirmed' | 'rejected';
 
+export type BvCreditTarget = 'personal' | 'branch1' | 'branch2';
+
 export interface Purchase {
   id: string;
   memberId: string;
@@ -50,6 +52,7 @@ export interface Purchase {
   ancestorUids: string[];
   productId: string;
   productName: string;
+  creditTarget?: BvCreditTarget;
   quantity: number;
   unitPrice: number;
   unitBv: number;
@@ -57,6 +60,17 @@ export interface Purchase {
   totalBv: number;
   status: PurchaseStatus;
   notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubAdmin {
+  id: string;
+  username: string;
+  displayName: string;
+  password: string;
+  scopedMemberId: string | null;
+  appName: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -103,6 +117,7 @@ export interface Settlement {
 export interface BusinessSettings {
   id: string;
   rootMemberId: string;
+  appName?: string;
   payoutRate: number;
   rankBasis: RankBasis;
   currencySymbol: string;
@@ -117,12 +132,14 @@ export interface PayoutPreview {
   strongerBranch: 1 | 2 | 0;
 }
 
-export type PortalRole = 'admin' | 'member';
+export type PortalRole = 'super_admin' | 'admin' | 'member';
 
 export interface ActiveSession {
   mode: 'cloud' | 'demo';
   role: PortalRole;
   memberId: string | null;
+  subAdminId?: string | null;
+  scopedMemberId?: string | null;
   displayName: string;
   email: string | null;
   uid: string | null;

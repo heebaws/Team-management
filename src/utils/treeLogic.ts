@@ -1,13 +1,23 @@
 import type {
   BranchNumber,
+  BvCreditTarget,
   Member,
   PayoutPreview,
+  PortalRole,
   RankBasis,
   RankRule,
   Settlement,
+  SubAdmin,
 } from '../types/business';
 
 export const DEFAULT_PAYOUT_RATE = 0.125;
+export const DEFAULT_USER_PASSWORD = 'BTEAM 2015';
+
+export function getBvTargetLabel(creditTarget?: BvCreditTarget): string {
+  if (creditTarget === 'branch1') return 'Branch 1';
+  if (creditTarget === 'branch2') return 'Branch 2';
+  return 'Main ID (Personal)';
+}
 
 export function computePayoutPreview(
   branch1ActiveBv: number,
@@ -82,7 +92,8 @@ export function applyBvDeltaToTree(
   deltaBv: number,
   rankRules: RankRule[],
   rankBasis: RankBasis,
-  nowIso: string
+  nowIso: string,
+  creditTarget: BvCreditTarget = 'personal'
 ): { updatedMembers: Member[]; touchedIds: string[] } {
   if (deltaBv === 0) {
     return { updatedMembers: members, touchedIds: [] };
@@ -100,8 +111,16 @@ export function applyBvDeltaToTree(
 
   const touched = new Set<string>();
 
-  // 1. Update buyer's personal BV and evaluate rank
-  buyer.personalBv = Math.max(0, Number((buyer.personalBv + deltaBv).toFixed(2)));
+  // 1. Credit target slot on the member (Personal Main ID, Branch 1, or Branch 2) and evaluate rank
+  if (creditTarget === 'branch1') {
+    buyer.branch1TotalBv = Math.max(0, Number((buyer.branch1TotalBv + deltaBv).toFixed(2)));
+    buyer.branch1ActiveBv = Math.max(0, Number((buyer.branch1ActiveBv + deltaBv).toFixed(2)));
+  } else if (creditTarget === 'branch2') {
+    buyer.branch2TotalBv = Math.max(0, Number((buyer.branch2TotalBv + deltaBv).toFixed(2)));
+    buyer.branch2ActiveBv = Math.max(0, Number((buyer.branch2ActiveBv + deltaBv).toFixed(2)));
+  } else {
+    buyer.personalBv = Math.max(0, Number((buyer.personalBv + deltaBv).toFixed(2)));
+  }
   const buyerRank = computeRankForMember(buyer, rankRules, rankBasis);
   buyer.rankLevel = buyerRank.rankLevel;
   buyer.rankName = buyerRank.rankName;
@@ -451,8 +470,129 @@ export function hasMemberIdentifierMatch(
   });
 }
 
-export function canViewWeeklyPayouts(role: 'admin' | 'member' | undefined): boolean {
-  return role === 'admin';
+export function canViewWeeklyPayouts(role: PortalRole | undefined): boolean {
+  return role === 'super_admin';
+}
+
+export function isSuperAdminRole(role: PortalRole | undefined): boolean {
+  return role === 'super_admin';
+}
+
+export function isAnyAdminRole(role: PortalRole | undefined): boolean {
+  return role === 'super_admin' || role === 'admin';
+}
+
+export function resolveAdminScopedMembers(
+  members: Member[],
+  scopedMemberId: string | null | undefined
+): Member[] {
+  if (!scopedMemberId) return members;
+  const scopedRoot = members.find((m) => m.id === scopedMemberId);
+  if (!scopedRoot) return [];
+  return [scopedRoot, ...getDownlineMembers(members, scopedRoot.id)];
+}
+
+export function resolveEffectiveAppName(options: {
+  role?: PortalRole;
+  subAdminId?: string | null;
+  memberId?: string | null;
+  subAdmins?: SubAdmin[];
+  members?: Member[];
+  globalAppName?: string;
+}): string {
+  const fallback = options.globalAppName?.trim() || 'Heebaws';
+  if (options.role === 'super_admin') {
+    return fallback;
+  }
+
+  const subAdmins = options.subAdmins ?? [];
+  if (options.role === 'admin' && options.subAdminId) {
+    const match = subAdmins.find((a) => a.id === options.subAdminId);
+    if (match?.appName.trim()) {
+      return match.appName.trim();
+    }
+    return fallback;
+  }
+
+  if (options.memberId && options.members && subAdmins.length > 0) {
+    const adminByScopedId = new Map<string, SubAdmin>();
+    for (const sa of subAdmins) {
+      if (sa.scopedMemberId && sa.appName.trim()) {
+        adminByScopedId.set(sa.scopedMemberId, sa);
+      }
+    }
+    if (adminByScopedId.size > 0) {
+      const memberMap = new Map(options.members.map((m) => [m.id, m]));
+      const visited = new Set<string>();
+      let cursor = memberMap.get(options.memberId);
+      while (cursor && !visited.has(cursor.id)) {
+        visited.add(cursor.id);
+        const scopedAdmin = adminByScopedId.get(cursor.id);
+        if (scopedAdmin?.appName.trim()) {
+          return scopedAdmin.appName.trim();
+        }
+        cursor = cursor.uplineId ? memberMap.get(cursor.uplineId) : undefined;
+      }
+    }
+  }
+
+  return fallback;
+}
+
+export function computeInitialMemberBvAndRank(
+  input: {
+    personalBv?: number;
+    branch1Bv?: number;
+    branch2Bv?: number;
+  },
+  rankRules: RankRule[],
+  rankBasis: RankBasis
+): {
+  personalBv: number;
+  branch1TotalBv: number;
+  branch2TotalBv: number;
+  branch1ActiveBv: number;
+  branch2ActiveBv: number;
+  rankLevel: number;
+  rankName: string;
+} {
+  const personalBv = Math.max(0, Number(Number(input.personalBv || 0).toFixed(2)) || 0);
+  const branch1Bv = Math.max(0, Number(Number(input.branch1Bv || 0).toFixed(2)) || 0);
+  const branch2Bv = Math.max(0, Number(Number(input.branch2Bv || 0).toFixed(2)) || 0);
+  const placeholder: Member = {
+    id: 'temp',
+    memberCode: 'TEMP',
+    name: 'Temp',
+    mobile: '00000',
+    teamName: 'Temp',
+    uplineId: null,
+    uplineBranch: 1,
+    ancestorIds: [],
+    ancestorUids: [],
+    ownerUid: '',
+    personalBv,
+    branch1TotalBv: branch1Bv,
+    branch2TotalBv: branch2Bv,
+    branch1ActiveBv: branch1Bv,
+    branch2ActiveBv: branch2Bv,
+    totalPaidIncome: 0,
+    rankLevel: 0,
+    rankName: 'Starter',
+    remarks: '',
+    pinCode: DEFAULT_USER_PASSWORD,
+    createdAt: '',
+    updatedAt: '',
+  };
+  const rank = computeRankForMember(placeholder, rankRules, rankBasis);
+  return {
+    personalBv,
+    branch1TotalBv: branch1Bv,
+    branch2TotalBv: branch2Bv,
+    branch1ActiveBv: branch1Bv,
+    branch2ActiveBv: branch2Bv,
+    rankLevel: rank.rankLevel,
+    rankName: rank.rankName,
+  };
 }
 
 export function getLeaderVolumeSummary(
