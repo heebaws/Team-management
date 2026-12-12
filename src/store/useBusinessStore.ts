@@ -35,8 +35,10 @@ import {
   getBvTargetLabel,
   hasMemberIdentifierMatch,
   isMemberInLeaderScope,
+  isRootMemberIdentifier,
   recomputeAllRanks,
   settleWeeklyPayouts,
+  verifyUserPassword,
   wouldCreateCycle,
 } from '../utils/treeLogic';
 import { createStarterDataset, DEFAULT_SETTINGS, STARTER_RANK_RULES } from '../utils/seedData';
@@ -470,7 +472,7 @@ export function useBusinessStore() {
           (sa) => sa.username.trim().toLowerCase() === cleanUser.toLowerCase()
         );
         if (subAdminMatch) {
-          if (subAdminMatch.password === password) {
+          if (verifyUserPassword(subAdminMatch.password, password)) {
             setData(localData);
             setAdminToken(null);
             setStaticAdminMode(false);
@@ -488,7 +490,10 @@ export function useBusinessStore() {
             });
             return { ok: true };
           }
-          return { ok: false, error: 'Incorrect password.' };
+          return {
+            ok: false,
+            error: `Incorrect password. Default password for delegated admins & members is "${DEFAULT_USER_PASSWORD}".`,
+          };
         }
 
         // 2. Check direct Leader / Member login
@@ -518,7 +523,17 @@ export function useBusinessStore() {
         }
 
         if (hasMemberIdentifierMatch(localData.members, cleanUser, localData.settings.rootMemberId)) {
-          return { ok: false, error: 'Incorrect password.' };
+          return {
+            ok: false,
+            error: `Incorrect password. Default password for leaders & members is "${DEFAULT_USER_PASSWORD}".`,
+          };
+        }
+
+        if (isRootMemberIdentifier(localData.members, cleanUser, localData.settings.rootMemberId)) {
+          return {
+            ok: false,
+            error: `Main ID (${localData.settings.rootMemberId.toUpperCase()}) signs in as Super Admin using username "${authStatus.adminUsername}".`,
+          };
         }
       }
 
@@ -556,7 +571,7 @@ export function useBusinessStore() {
             });
             return { ok: true };
           }
-        } else if (res.status === 404 || res.status === 405 || !isJson) {
+        } else if (res.status === 404 || res.status === 405 || res.status >= 500 || !isJson) {
           // Static deployment without /api backend (e.g., Vercel Vite static build)
           shouldTryStaticFallback = true;
         } else {
@@ -626,7 +641,7 @@ export function useBusinessStore() {
           canChangePassword: true,
         }));
         setSession((prev) =>
-          prev ? { ...prev, displayName: `${validatedUser} (Admin)` } : prev
+          prev ? { ...prev, displayName: `${validatedUser} (Super Admin)` } : prev
         );
         return { ok: true };
       }
@@ -665,7 +680,7 @@ export function useBusinessStore() {
         }));
         setSession((prev) =>
           prev
-            ? { ...prev, displayName: `${json.username || prev.displayName} (Admin)` }
+            ? { ...prev, displayName: `${json.username || prev.displayName} (Super Admin)` }
             : prev
         );
         return { ok: true };

@@ -283,6 +283,9 @@ export function PortalLogin({
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="e.g. heebaws, amina, faisal, or HB-002"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
                     required
                   />
@@ -326,9 +329,26 @@ export function PortalLogin({
                   {busy ? 'Signing in...' : 'Sign In'}
                 </button>
 
-                <p className="text-xs text-slate-500 leading-relaxed pt-2 border-t border-slate-100">
-                  Admin login opens the Admin Portal. Leaders and delegated Admins can sign in with their username/first name (e.g. <span className="font-medium text-slate-700">amina</span>, <span className="font-medium text-slate-700">faisal</span>, <span className="font-medium text-slate-700">neha</span>) or Member ID and default password <span className="font-medium text-slate-700">BTEAM 2015</span> — and change it anytime inside.
-                </p>
+                <div className="text-xs text-slate-500 leading-relaxed pt-3 border-t border-slate-100 space-y-1">
+                  <p>
+                    <span className="font-semibold text-slate-700">Super Admin:</span> username{' '}
+                    <span className="font-mono font-semibold text-slate-800">
+                      {authStatus.adminUsername || 'heebaws'}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-700">Leaders &amp; Members:</span> first name (e.g.{' '}
+                    <span className="font-medium text-slate-700">amina</span>,{' '}
+                    <span className="font-medium text-slate-700">faisal</span>,{' '}
+                    <span className="font-medium text-slate-700">neha</span>) or Member ID (
+                    <span className="font-mono text-slate-700">HB-002</span>) · Default password:{' '}
+                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM 2015</span>
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-700">Delegated Admins:</span> assigned username · Default password:{' '}
+                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM 2015</span>
+                  </p>
+                </div>
 
                 {!authStatus.loading && !authStatus.adminConfigured && (
                   <div className="text-center">

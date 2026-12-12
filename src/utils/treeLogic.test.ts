@@ -9,7 +9,9 @@ import {
   getDownlineMembers,
   hasMemberIdentifierMatch,
   isMemberInLeaderScope,
+  isRootMemberIdentifier,
   settleWeeklyPayouts,
+  verifyUserPassword,
   wouldCreateCycle,
 } from './treeLogic';
 import type { Member, RankRule } from '../types/business';
@@ -339,4 +341,24 @@ test('sub-admin scoping, default password BTEAM 2015, and custom appName resolut
     'Heebaws'
   );
 });
+
+test('verifyUserPassword and isRootMemberIdentifier handle default BTEAM 2015 variations and root detection', () => {
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'BTEAM 2015'), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'bteam 2015'), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'Bteam 2015 '), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'bteam2015'), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'password'), false);
+  assert.equal(verifyUserPassword('MyPass99', 'MyPass99'), true);
+  assert.equal(verifyUserPassword('MyPass99', 'mypass99'), false);
+
+  const root = makeMember({ id: 'hb-001', memberCode: 'HB-001', name: 'Swabeeh VM (Main ID)', mobile: '9847001001', pinCode: DEFAULT_USER_PASSWORD });
+  const amina = makeMember({ id: 'hb-002', memberCode: 'HB-002', name: 'Amina Rahman', mobile: '9847001002', pinCode: DEFAULT_USER_PASSWORD });
+  const members = [root, amina];
+
+  assert.equal(findMemberForLogin(members, 'amina', 'bteam 2015', 'hb-001')?.id, 'hb-002');
+  assert.equal(isRootMemberIdentifier(members, 'swabeeh', 'hb-001'), true);
+  assert.equal(isRootMemberIdentifier(members, 'HB-001', 'hb-001'), true);
+  assert.equal(isRootMemberIdentifier(members, 'amina', 'hb-001'), false);
+});
+
 

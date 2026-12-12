@@ -409,6 +409,16 @@ export function filterAndPaginateMembers(
   };
 }
 
+export function verifyUserPassword(storedPassword: string, enteredPassword: string): boolean {
+  if (!storedPassword || !enteredPassword) return false;
+  if (enteredPassword === storedPassword) return true;
+  if (storedPassword === DEFAULT_USER_PASSWORD) {
+    const normalized = enteredPassword.trim().toUpperCase().replace(/\s+/g, ' ');
+    return normalized === DEFAULT_USER_PASSWORD || normalized === 'BTEAM2015';
+  }
+  return enteredPassword.trim() === storedPassword;
+}
+
 export function findMemberForLogin(
   members: Member[],
   identifier: string,
@@ -427,7 +437,7 @@ export function findMemberForLogin(
       m.mobile.toLowerCase() === q ||
       m.name.trim().toLowerCase() === q
   );
-  const exactAuthed = exactMatches.find((m) => m.pinCode === password);
+  const exactAuthed = exactMatches.find((m) => verifyUserPassword(m.pinCode, password));
   if (exactAuthed) return exactAuthed;
 
   // Priority 2: first name match (case-insensitive)
@@ -435,7 +445,26 @@ export function findMemberForLogin(
     const firstName = m.name.trim().split(/\s+/)[0]?.toLowerCase() || '';
     return firstName === q;
   });
-  return firstNameMatches.find((m) => m.pinCode === password) ?? null;
+  return firstNameMatches.find((m) => verifyUserPassword(m.pinCode, password)) ?? null;
+}
+
+export function isRootMemberIdentifier(
+  members: Member[],
+  identifier: string,
+  rootMemberId?: string
+): boolean {
+  if (!rootMemberId) return false;
+  const q = identifier.trim().toLowerCase();
+  if (!q) return false;
+  const root = members.find((m) => m.id === rootMemberId);
+  if (!root) return false;
+  const firstName = root.name.trim().split(/\s+/)[0]?.toLowerCase() || '';
+  return (
+    root.memberCode.toLowerCase() === q ||
+    root.mobile.toLowerCase() === q ||
+    root.name.trim().toLowerCase() === q ||
+    firstName === q
+  );
 }
 
 export function isMemberInLeaderScope(

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FileDown, Pencil, PlusCircle, Receipt, TrendingUp, Users, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Eye, EyeOff, FileDown, KeyRound, Pencil, PlusCircle, Receipt, TrendingUp, Users, X } from 'lucide-react';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
 import { computePayoutPreview, getBvTargetLabel, getDownlineMembers } from '../utils/treeLogic';
 import { exportMemberProfilePdf } from '../utils/pdfExport';
@@ -32,6 +32,11 @@ export function MemberProfileDrawer({
   onAddBv,
 }: MemberProfileDrawerProps) {
   const [teamBranchFilter, setTeamBranchFilter] = useState<'all' | '1' | '2'>('all');
+  const [showMemberPass, setShowMemberPass] = useState(false);
+
+  useEffect(() => {
+    setShowMemberPass(false);
+  }, [member?.id]);
 
   const upline = useMemo(
     () => (member?.uplineId ? allMembers.find((m) => m.id === member.uplineId) ?? null : null),
@@ -166,6 +171,34 @@ export function MemberProfileDrawer({
                 {member.remarks || 'No remarks recorded'}
               </p>
             </div>
+            {canEdit && member.id !== settings.rootMemberId && (
+              <div className="sm:col-span-2 p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <KeyRound className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>
+                    Login:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {member.name.trim().split(/\s+/)[0]?.toLowerCase() || member.memberCode}
+                    </strong>{' '}
+                    or <strong className="font-mono text-slate-900">{member.memberCode}</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-slate-500">Password:</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {showMemberPass ? member.pinCode : '••••••••••'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMemberPass((v) => !v)}
+                    aria-label={showMemberPass ? 'Hide member login password' : 'Show member login password'}
+                    className="p-1 text-slate-500 hover:text-slate-900 rounded"
+                  >
+                    {showMemberPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Branch BV & Payout Metrics */}
