@@ -216,6 +216,11 @@ export function BinaryTreeView({
       .slice(0, 60);
   }, [allMembers, treeJumpQuery]);
 
+  const topRoots = useMemo(
+    () => allMembers.filter((m) => m.uplineId === null),
+    [allMembers]
+  );
+
   if (!focusMember) {
     return (
       <div className="p-8 text-center text-sm text-slate-500 border border-slate-200 rounded-xl bg-white">
@@ -231,7 +236,7 @@ export function BinaryTreeView({
     (m) => m.uplineId === focusMember.id && m.uplineBranch === 2
   );
 
-  // Build visible ancestor breadcrumb up to initialRootId
+  // Build visible ancestor breadcrumb up to initialRootId (or nearest top root)
   const breadcrumbs: Member[] = [];
   let cursor: Member | undefined = focusMember;
   const seen = new Set<string>();
@@ -244,6 +249,29 @@ export function BinaryTreeView({
 
   return (
     <div className="space-y-6">
+      {topRoots.length > 1 && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500 mr-1">Organizations:</span>
+          {topRoots.map((orgRoot) => {
+            const active = breadcrumbs[0]?.id === orgRoot.id;
+            return (
+              <button
+                key={orgRoot.id}
+                type="button"
+                onClick={() => setFocusId(orgRoot.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {orgRoot.name} ({orgRoot.memberCode})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Top Tree Controls: Breadcrumb + Jump to Member */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">

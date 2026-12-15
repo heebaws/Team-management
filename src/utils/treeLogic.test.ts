@@ -381,4 +381,98 @@ test('verifyUserPassword, ID/phone login, and isRootMemberIdentifier handle BTEA
   assert.equal(isRootMemberIdentifier(members, 'amina', 'hb-001'), false);
 });
 
+test('starter dataset seeds UMER OP at top and SADAKKATHULLA as User & Admin under UMER OP Branch 1', async () => {
+  const { findSubAdminByIdentifier } = await import('./treeLogic');
+  const { createStarterDataset } = await import('./seedData');
+  const dataset = createStarterDataset();
+
+  assert.equal(dataset.members.length, 2);
+  assert.equal(dataset.purchases.length, 0);
+  assert.equal(dataset.subAdmins.length, 2);
+  assert.equal(dataset.settings.rootMemberId, 'none');
+
+  // Verify no demo accounts remain
+  assert.equal(dataset.members.some((m) => m.id === 'hb-001'), false);
+
+  const umer = dataset.members.find((m) => m.id === '4244898836')!;
+  assert.ok(umer);
+  assert.equal(umer.memberCode, '4244898836');
+  assert.equal(umer.name, 'UMER OP');
+  assert.equal(umer.place, 'PANNUR');
+  assert.equal(umer.mobile, '9947311511');
+  assert.equal(umer.personalBv, 146437);
+  assert.equal(umer.branch1TotalBv, 57257359);
+  assert.equal(umer.branch2TotalBv, 79692554);
+  assert.equal(umer.uplineId, null);
+  assert.equal(umer.pinCode, 'BTEAM2015');
+
+  const sada = dataset.members.find((m) => m.id === '4281071719')!;
+  assert.ok(sada);
+  assert.equal(sada.memberCode, '4281071719');
+  assert.equal(sada.name, 'SADAKKATHULLA');
+  assert.equal(sada.place, 'PANNUR');
+  assert.equal(sada.mobile, '9061921511');
+  assert.equal(sada.personalBv, 19500);
+  assert.equal(sada.branch1TotalBv, 1268549);
+  assert.equal(sada.branch2TotalBv, 1020150);
+  assert.equal(sada.uplineId, '4244898836');
+  assert.equal(sada.uplineBranch, 1);
+  assert.deepEqual(sada.ancestorIds, ['4244898836']);
+  assert.equal(sada.pinCode, 'BTEAM2015');
+
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '4244898836')?.id, 'adm-umer-op');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '9947311511')?.id, 'adm-umer-op');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '4281071719')?.id, 'adm-sadakkathulla');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '9061921511')?.id, 'adm-sadakkathulla');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '90619 21511')?.id, 'adm-sadakkathulla');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, 'SADAKKATHULLA')?.id, 'adm-sadakkathulla');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, 'SADAKATHULLA')?.id, 'adm-sadakkathulla');
+  assert.equal(findMemberForLogin(dataset.members, 'SADAKATHULLA', 'BTEAM2015')?.id, '4281071719');
+  assert.equal(findSubAdminByIdentifier(dataset.subAdmins, dataset.members, '4281071719')?.scopedMemberId, '4281071719');
+});
+
+test('BV under SADAKKATHULLA downline credits both SADAKKATHULLA and UMER OP Branch 1 while isolating unrelated orgs', async () => {
+  const { createStarterDataset } = await import('./seedData');
+  const dataset = createStarterDataset();
+
+  const downlineMember = makeMember({
+    id: 'sada-dl-1',
+    memberCode: 'SDL-001',
+    name: 'Downline Under Sadak',
+    uplineId: '4281071719',
+    uplineBranch: 2,
+    ancestorIds: ['4281071719', '4244898836'],
+  });
+
+  const independentOrg = makeMember({
+    id: 'ind-900',
+    memberCode: 'IND-900',
+    name: 'Independent Org',
+    uplineId: null,
+    uplineBranch: 1,
+  });
+
+  const combined = [...dataset.members, downlineMember, independentOrg];
+
+  const sadaScopeIds = resolveAdminScopedMembers(combined, '4281071719').map((m) => m.id);
+  assert.deepEqual(sadaScopeIds, ['4281071719', 'sada-dl-1']);
+
+  const umerScopeIds = resolveAdminScopedMembers(combined, '4244898836').map((m) => m.id);
+  assert.deepEqual(umerScopeIds, ['4244898836', '4281071719', 'sada-dl-1']);
+
+  const indScopeIds = resolveAdminScopedMembers(combined, 'ind-900').map((m) => m.id);
+  assert.deepEqual(indScopeIds, ['ind-900']);
+
+  // Downline purchase under SADAKKATHULLA Branch 2 credits SADAKKATHULLA Branch 2 AND UMER OP Branch 1
+  const deltaRes = applyBvDeltaToTree(combined, 'sada-dl-1', 1000, dataset.rankRules, 'weaker_branch', NOW, 'personal');
+  const afterMap = new Map(deltaRes.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(afterMap.get('sada-dl-1')!.personalBv, 1000);
+  assert.equal(afterMap.get('4281071719')!.branch2TotalBv, 1020150 + 1000);
+  assert.equal(afterMap.get('4281071719')!.branch1TotalBv, 1268549);
+  assert.equal(afterMap.get('4244898836')!.branch1TotalBv, 57257359 + 1000);
+  assert.equal(afterMap.get('4244898836')!.branch2TotalBv, 79692554);
+  assert.equal(afterMap.get('ind-900')!.branch1TotalBv, 0);
+});
+
+
 

@@ -30,8 +30,10 @@ import {
   applyBvDeltaToTree,
   buildAncestorChain,
   computeInitialMemberBvAndRank,
+  computeRankForMember,
   DEFAULT_USER_PASSWORD,
   findMemberForLogin,
+  findSubAdminByIdentifier,
   getBvTargetLabel,
   hasMemberIdentifierMatch,
   isMemberInLeaderScope,
@@ -41,7 +43,15 @@ import {
   verifyUserPassword,
   wouldCreateCycle,
 } from '../utils/treeLogic';
-import { createStarterDataset, DEFAULT_SETTINGS, STARTER_RANK_RULES } from '../utils/seedData';
+import {
+  createStarterDataset,
+  DEFAULT_SETTINGS,
+  LEGACY_DEMO_MEMBER_IDS,
+  LEGACY_DEMO_PURCHASE_IDS,
+  STARTER_RANK_RULES,
+  STARTER_SUB_ADMINS,
+  UMER_OP_PROFILE,
+} from '../utils/seedData';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrors';
 import {
   hashWebPassword,
@@ -53,7 +63,8 @@ import {
   verifyWebPassword,
 } from '../utils/staticAdminAuth';
 
-const DEMO_STORAGE_KEY = 'heebaws_demo_workspace_v2';
+const DEMO_STORAGE_KEY = 'heebaws_workspace_v4';
+const LEGACY_STORAGE_KEYS = ['heebaws_demo_workspace_v2', 'heebaws_workspace_v3'] as const;
 const LEGACY_SESSION_KEY = 'heebaws_active_session_v1';
 const ADMIN_EMAIL = 'vmswabeeh552@gmail.com';
 
@@ -94,6 +105,13 @@ function isLegacyStarterPin(memberId: string, pinCode: string): boolean {
 
 function loadDemoWorkspace(): WorkspaceData {
   try {
+    try {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        localStorage.removeItem(legacyKey);
+      }
+    } catch {
+      // ignore
+    }
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as WorkspaceData;
@@ -115,17 +133,21 @@ function loadDemoWorkspace(): WorkspaceData {
         if (!Array.isArray(parsed.subAdmins)) {
           changed = true;
         }
-        const nextSubAdmins = rawSubAdmins.map((sa) => {
+        let nextSubAdmins = rawSubAdmins.map((sa) => {
           if (sa.password === 'password' || sa.password === 'BTEAM 2015') {
             changed = true;
             return { ...sa, password: DEFAULT_USER_PASSWORD };
           }
           return sa;
         });
-        const nextSettings: BusinessSettings = parsed.settings?.appName
+        const baseSettings: BusinessSettings = parsed.settings?.appName
           ? parsed.settings
           : { ...(parsed.settings || DEFAULT_SETTINGS), appName: DEFAULT_SETTINGS.appName };
-        if (!parsed.settings?.appName) {
+        const nextSettings: BusinessSettings =
+          baseSettings.rootMemberId === 'hb-001'
+            ? { ...baseSettings, rootMemberId: DEFAULT_SETTINGS.rootMemberId }
+            : baseSettings;
+        if (!parsed.settings?.appName || baseSettings.rootMemberId === 'hb-001') {
           changed = true;
         }
 
@@ -144,6 +166,78 @@ function loadDemoWorkspace(): WorkspaceData {
           );
           nextMembers = recomputed.updatedMembers;
           nextRankRules = STARTER_RANK_RULES;
+          changed = true;
+        }
+
+        const hasUmerOp = nextMembers.some(
+          (m) => m.id === UMER_OP_PROFILE.id || m.memberCode === UMER_OP_PROFILE.memberCode
+        );
+        if (!hasUmerOp) {
+          const now = new Date().toISOString();
+          const umerBase: Member = {
+            id: UMER_OP_PROFILE.id,
+            memberCode: UMER_OP_PROFILE.memberCode,
+            name: UMER_OP_PROFILE.name,
+            mobile: UMER_OP_PROFILE.mobile,
+            teamName: UMER_OP_PROFILE.teamName,
+            place: UMER_OP_PROFILE.place,
+            uplineId: null,
+            uplineBranch: 1,
+            ancestorIds: [],
+            ancestorUids: [],
+            ownerUid: '',
+            personalBv: UMER_OP_PROFILE.personalBv,
+            branch1TotalBv: UMER_OP_PROFILE.branch1TotalBv,
+            branch2TotalBv: UMER_OP_PROFILE.branch2TotalBv,
+            branch1ActiveBv: UMER_OP_PROFILE.branch1ActiveBv,
+            branch2ActiveBv: UMER_OP_PROFILE.branch2ActiveBv,
+            totalPaidIncome: 0,
+            rankLevel: 0,
+            rankName: 'Starter',
+            remarks: 'Top Network Admin above all',
+            pinCode: DEFAULT_USER_PASSWORD,
+            createdAt: '2026-08-15T08:00:00.000Z',
+            updatedAt: now,
+          };
+          const umerRank = computeRankForMember(
+            umerBase,
+            nextRankRules,
+            nextSettings.rankBasis || DEFAULT_SETTINGS.rankBasis
+          );
+          const umerMember: Member = {
+            ...umerBase,
+            rankLevel: umerRank.rankLevel,
+            rankName: umerRank.rankName,
+          };
+
+          const withUmer = [
+            umerMember,
+            ...nextMembers.map((m) =>
+              m.uplineId === null
+                ? { ...m, uplineId: UMER_OP_PROFILE.id, uplineBranch: 1 as BranchNumber }
+                : m
+            ),
+          ];
+          nextMembers = withUmer.map((m) => {
+            const chain = buildAncestorChain(withUmer, m.uplineId);
+            return {
+              ...m,
+              ancestorIds: chain.ancestorIds,
+              ancestorUids: chain.ancestorUids,
+            };
+          });
+
+          const umerAdminSeed = STARTER_SUB_ADMINS[0];
+          if (
+            umerAdminSeed &&
+            !nextSubAdmins.some(
+              (a) =>
+                a.id === umerAdminSeed.id ||
+                a.username.trim().toLowerCase() === umerAdminSeed.username.toLowerCase()
+            )
+          ) {
+            nextSubAdmins = [umerAdminSeed, ...nextSubAdmins];
+          }
           changed = true;
         }
 
@@ -198,10 +292,10 @@ export function useBusinessStore() {
         return {
           mode: 'demo',
           role: 'super_admin',
-          memberId: 'hb-001',
+          memberId: null,
           subAdminId: null,
           scopedMemberId: null,
-          displayName: 'Swabeeh VM (Super Admin)',
+          displayName: 'heebaws (Super Admin)',
           email: ADMIN_EMAIL,
           uid: null,
         };
@@ -365,10 +459,15 @@ export function useBusinessStore() {
       const settlements = settlementsSnap.docs
         .map((d) => d.data() as Settlement)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const settings = settingsSnap.exists()
+      const rawSettings = settingsSnap.exists()
         ? (settingsSnap.data() as BusinessSettings)
         : DEFAULT_SETTINGS;
+      const settings =
+        rawSettings.rootMemberId === 'hb-001'
+          ? { ...rawSettings, rootMemberId: DEFAULT_SETTINGS.rootMemberId }
+          : rawSettings;
 
+      const cachedLocal = loadDemoWorkspace();
       setCloudEmpty(members.length === 0 && products.length === 0);
       setData({
         members,
@@ -378,7 +477,7 @@ export function useBusinessStore() {
         notices,
         settlements,
         settings,
-        subAdmins: [],
+        subAdmins: cachedLocal.subAdmins || [],
       });
 
       if (!isAdminUser && linkedMemberId && !memberMap.has(linkedMemberId)) {
@@ -422,7 +521,7 @@ export function useBusinessStore() {
         setSession({
           mode: 'demo',
           role: 'super_admin',
-          memberId: localData.settings.rootMemberId,
+          memberId: null,
           subAdminId: null,
           scopedMemberId: null,
           displayName: `${json.username || username} (Super Admin)`,
@@ -489,11 +588,23 @@ export function useBusinessStore() {
 
       // 1. Check Delegated Sub-Admins created by Super Admin (unless Super Admin username entered)
       if (!matchesSuperAdminName) {
-        const subAdminMatch = (localData.subAdmins || []).find(
-          (sa) => sa.username.trim().toLowerCase() === cleanUser.toLowerCase()
+        const subAdminMatch = findSubAdminByIdentifier(
+          localData.subAdmins || [],
+          localData.members,
+          cleanUser
         );
         if (subAdminMatch) {
           if (verifyUserPassword(subAdminMatch.password, password)) {
+            const matchedAdminMember =
+              localData.members.find(
+                (m) =>
+                  m.id === subAdminMatch.scopedMemberId ||
+                  m.memberCode.toLowerCase() === subAdminMatch.username.trim().toLowerCase() ||
+                  m.id.toLowerCase() === subAdminMatch.username.trim().toLowerCase()
+              ) ??
+              localData.members.find((m) => m.uplineId === null) ??
+              localData.members.find((m) => m.id === localData.settings.rootMemberId);
+
             setData(localData);
             setAdminToken(null);
             setStaticAdminMode(false);
@@ -502,7 +613,7 @@ export function useBusinessStore() {
             setSession({
               mode: 'demo',
               role: 'admin',
-              memberId: subAdminMatch.scopedMemberId || localData.settings.rootMemberId,
+              memberId: matchedAdminMember?.id ?? localData.settings.rootMemberId,
               subAdminId: subAdminMatch.id,
               scopedMemberId: subAdminMatch.scopedMemberId,
               displayName: `${subAdminMatch.displayName} (Admin)`,
@@ -583,7 +694,7 @@ export function useBusinessStore() {
             setSession({
               mode: 'demo',
               role: 'super_admin',
-              memberId: localData.settings.rootMemberId,
+              memberId: null,
               subAdminId: null,
               scopedMemberId: null,
               displayName: `${json.username || cleanUser} (Super Admin)`,
@@ -615,7 +726,7 @@ export function useBusinessStore() {
           setSession({
             mode: 'demo',
             role: 'super_admin',
-            memberId: localData.settings.rootMemberId,
+            memberId: null,
             subAdminId: null,
             scopedMemberId: null,
             displayName: `${staticCred.username} (Super Admin)`,
@@ -727,14 +838,14 @@ export function useBusinessStore() {
         setSession({
           mode: 'cloud',
           role: 'super_admin',
-          memberId: 'hb-001',
+          memberId: null,
           subAdminId: null,
           scopedMemberId: null,
           displayName: user.displayName || 'Super Admin',
           email: user.email,
           uid: user.uid,
         });
-        await loadCloudData(user, true, 'hb-001');
+        await loadCloudData(user, true, null);
       } else {
         const ownedMembers = await getDocs(
           query(collection(db, 'members'), where('ownerUid', '==', user.uid), limit(1))
@@ -773,6 +884,8 @@ export function useBusinessStore() {
     try {
       const starter = createStarterDataset();
       const batch = writeBatch(db);
+      LEGACY_DEMO_MEMBER_IDS.forEach((id) => batch.delete(doc(db, 'members', id)));
+      LEGACY_DEMO_PURCHASE_IDS.forEach((id) => batch.delete(doc(db, 'purchases', id)));
       starter.members.forEach((m) => batch.set(doc(db, 'members', m.id), m));
       starter.products.forEach((p) => batch.set(doc(db, 'products', p.id), p));
       starter.purchases.forEach((pur) => batch.set(doc(db, 'purchases', pur.id), pur));
@@ -781,6 +894,7 @@ export function useBusinessStore() {
       batch.set(doc(db, 'settings', 'global'), starter.settings);
 
       await batch.commit().catch((e) => handleFirestoreError(e, OperationType.WRITE, 'batch-seed'));
+      saveDemoWorkspace(starter);
       setCloudEmpty(false);
       setData(starter);
     } finally {
@@ -788,12 +902,16 @@ export function useBusinessStore() {
     }
   }, [firebaseUser, session?.mode]);
 
-  const resetDemoData = useCallback(() => {
+  const resetDemoData = useCallback(async () => {
     if (session?.role !== 'super_admin') return;
+    if (session?.mode === 'cloud' && firebaseUser) {
+      await seedCloudWorkspace();
+      return;
+    }
     const starter = createStarterDataset();
     saveDemoWorkspace(starter);
     setData(starter);
-  }, [session?.role]);
+  }, [firebaseUser, seedCloudWorkspace, session?.mode, session?.role]);
 
   const refreshWorkspace = useCallback(async () => {
     setRefreshing(true);
@@ -1302,6 +1420,12 @@ export function useBusinessStore() {
       if (data.subAdmins.some((a) => a.username.toLowerCase() === username.toLowerCase())) {
         return { ok: false, error: `Admin username "${username}" already exists.` };
       }
+      if (
+        input.scopedMemberId &&
+        data.subAdmins.some((a) => a.scopedMemberId === input.scopedMemberId)
+      ) {
+        return { ok: false, error: 'That user already has an Admin account.' };
+      }
 
       const now = new Date().toISOString();
       const subAdmin: SubAdmin = {
@@ -1322,6 +1446,141 @@ export function useBusinessStore() {
       return { ok: true };
     },
     [authStatus.adminUsername, commitWorkspace, data.settings.appName, data.subAdmins, session?.role]
+  );
+
+  const createAdminOrganization = useCallback(
+    async (input: {
+      memberCode: string;
+      name: string;
+      mobile: string;
+      place?: string;
+      teamName: string;
+      appName: string;
+      password: string;
+      uplineId: string | null;
+      uplineBranch: BranchNumber;
+      initialPersonalBv?: number;
+      initialBranch1Bv?: number;
+      initialBranch2Bv?: number;
+    }): Promise<{ ok: boolean; error?: string; subAdmin?: SubAdmin; member?: Member }> => {
+      if (session?.role !== 'super_admin') {
+        return { ok: false, error: 'Only Super Admin can create admin organizations.' };
+      }
+
+      const code = input.memberCode.trim().toUpperCase();
+      const name = input.name.trim();
+      const mobile = input.mobile.trim();
+      const place = (input.place || '').trim().slice(0, 120);
+      const teamName = input.teamName.trim() || `${name} Org`;
+      const appName = input.appName.trim() || teamName || data.settings.appName || 'Heebaws';
+      const password = (input.password || DEFAULT_USER_PASSWORD).trim();
+
+      if (!code || code.length < 2 || !/^[a-zA-Z0-9._@-]+$/.test(code)) {
+        return { ok: false, error: 'ID Number / Username must be at least 2 valid characters.' };
+      }
+      if (!name || !mobile) {
+        return { ok: false, error: 'Admin name and phone number are required.' };
+      }
+      if (password.length < 4 || password.length > 64) {
+        return { ok: false, error: 'Password must be 4 to 64 characters.' };
+      }
+      if (code.toLowerCase() === authStatus.adminUsername.toLowerCase()) {
+        return { ok: false, error: 'That ID/username is reserved for the Super Admin.' };
+      }
+      if (data.members.some((m) => m.memberCode.toLowerCase() === code.toLowerCase())) {
+        return { ok: false, error: `ID Number "${code}" already exists in the network.` };
+      }
+      if (data.subAdmins.some((a) => a.username.toLowerCase() === code.toLowerCase())) {
+        return { ok: false, error: `Admin username "${code}" already exists.` };
+      }
+
+      let parentMember: Member | null = null;
+      if (input.uplineId) {
+        parentMember = data.members.find((m) => m.id === input.uplineId) ?? null;
+        if (!parentMember) {
+          return { ok: false, error: 'Selected parent admin or leader was not found.' };
+        }
+      }
+
+      const now = new Date().toISOString();
+      const chain = parentMember
+        ? buildAncestorChain(data.members, parentMember.id)
+        : { ancestorIds: [], ancestorUids: [] };
+      const initialBv = computeInitialMemberBvAndRank(
+        {
+          personalBv: input.initialPersonalBv,
+          branch1Bv: input.initialBranch1Bv,
+          branch2Bv: input.initialBranch2Bv,
+        },
+        data.rankRules,
+        data.settings.rankBasis
+      );
+
+      const newMemberId = code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || makeId('hb');
+      const newMember: Member = {
+        id: newMemberId,
+        memberCode: code,
+        name,
+        mobile,
+        teamName,
+        place,
+        uplineId: parentMember ? parentMember.id : null,
+        uplineBranch: parentMember ? input.uplineBranch : 1,
+        ancestorIds: chain.ancestorIds,
+        ancestorUids: chain.ancestorUids,
+        ownerUid: '',
+        personalBv: initialBv.personalBv,
+        branch1TotalBv: initialBv.branch1TotalBv,
+        branch2TotalBv: initialBv.branch2TotalBv,
+        branch1ActiveBv: initialBv.branch1ActiveBv,
+        branch2ActiveBv: initialBv.branch2ActiveBv,
+        totalPaidIncome: 0,
+        rankLevel: initialBv.rankLevel,
+        rankName: initialBv.rankName,
+        remarks: parentMember
+          ? `Admin under ${parentMember.name} (Branch ${input.uplineBranch})`
+          : 'Independent Organization Admin',
+        pinCode: password.length <= 12 ? password : DEFAULT_USER_PASSWORD,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const subAdmin: SubAdmin = {
+        id: makeId('adm'),
+        username: code,
+        displayName: name,
+        password,
+        scopedMemberId: newMember.id,
+        appName,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (session?.mode === 'cloud') {
+        await setDoc(doc(db, 'members', newMember.id), newMember).catch((e) =>
+          handleFirestoreError(e, OperationType.CREATE, `members/${newMember.id}`)
+        );
+      }
+
+      commitWorkspace((prev) => ({
+        ...prev,
+        members: [...prev.members, newMember],
+        subAdmins: [subAdmin, ...prev.subAdmins],
+      }));
+
+      return { ok: true, subAdmin, member: newMember };
+    },
+    [
+      authStatus.adminUsername,
+      commitWorkspace,
+      data.members,
+      data.rankRules,
+      data.settings.appName,
+      data.settings.rankBasis,
+      data.subAdmins,
+      session?.mode,
+      session?.role,
+    ]
   );
 
   const updateSubAdmin = useCallback(
@@ -1790,6 +2049,7 @@ export function useBusinessStore() {
     changeSubAdminPassword,
     changeMemberPassword,
     addSubAdmin,
+    createAdminOrganization,
     updateSubAdmin,
     deleteSubAdmin,
     updateAppName,

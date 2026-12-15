@@ -8,13 +8,17 @@ import type {
   Settlement,
   SubAdmin,
 } from '../types/business';
-import { applyBvDeltaToTree, buildAncestorChain, DEFAULT_USER_PASSWORD } from './treeLogic';
+import {
+  buildAncestorChain,
+  computeRankForMember,
+  DEFAULT_USER_PASSWORD,
+} from './treeLogic';
 
 const BASE_TIME = '2026-12-01T09:00:00.000Z';
 
 export const DEFAULT_SETTINGS: BusinessSettings = {
   id: 'global',
-  rootMemberId: 'hb-001',
+  rootMemberId: 'none',
   appName: 'Heebaws',
   payoutRate: 0.125,
   rankBasis: 'weaker_branch',
@@ -90,28 +94,141 @@ interface RawSeedMember {
   place: string;
   uplineId: string | null;
   uplineBranch: 1 | 2;
+  personalBv: number;
+  branch1TotalBv: number;
+  branch2TotalBv: number;
+  branch1ActiveBv: number;
+  branch2ActiveBv: number;
   remarks: string;
   pinCode: string;
   createdAt: string;
 }
 
+export const UMER_OP_PROFILE = {
+  id: '4244898836',
+  memberCode: '4244898836',
+  name: 'UMER OP',
+  mobile: '9947311511',
+  teamName: 'Heebaws Top Admin',
+  place: 'PANNUR',
+  personalBv: 146437,
+  branch1TotalBv: 57257359,
+  branch2TotalBv: 79692554,
+  branch1ActiveBv: 57257359,
+  branch2ActiveBv: 79692554,
+} as const;
+
+export const SADAKKATHULLA_PROFILE = {
+  id: '4281071719',
+  memberCode: '4281071719',
+  name: 'SADAKKATHULLA',
+  mobile: '9061921511',
+  teamName: 'Sadakkathulla Team',
+  place: 'PANNUR',
+  uplineId: '4244898836',
+  uplineBranch: 1 as const,
+  personalBv: 19500,
+  branch1TotalBv: 1268549,
+  branch2TotalBv: 1020150,
+  branch1ActiveBv: 1268549,
+  branch2ActiveBv: 1020150,
+} as const;
+
+export const LEGACY_DEMO_MEMBER_IDS = [
+  'hb-001',
+  'hb-002',
+  'hb-003',
+  'hb-004',
+  'hb-005',
+  'hb-006',
+  'hb-007',
+  'hb-008',
+  'hb-009',
+  'hb-010',
+  'hb-011',
+  'hb-012',
+  'hb-013',
+  'hb-014',
+  'hb-015',
+  'hb-016',
+] as const;
+
+export const LEGACY_DEMO_PURCHASE_IDS = [
+  'pur-001',
+  'pur-002',
+  'pur-003',
+  'pur-004',
+  'pur-005',
+  'pur-006',
+  'pur-007',
+  'pur-008',
+  'pur-009',
+  'pur-010',
+  'pur-011',
+  'pur-012',
+  'pur-013',
+] as const;
+
+export const STARTER_SUB_ADMINS: SubAdmin[] = [
+  {
+    id: 'adm-umer-op',
+    username: '4244898836',
+    displayName: 'UMER OP',
+    password: DEFAULT_USER_PASSWORD,
+    scopedMemberId: '4244898836',
+    appName: 'Heebaws',
+    createdAt: BASE_TIME,
+    updatedAt: BASE_TIME,
+  },
+  {
+    id: 'adm-sadakkathulla',
+    username: '4281071719',
+    displayName: 'SADAKKATHULLA',
+    password: DEFAULT_USER_PASSWORD,
+    scopedMemberId: '4281071719',
+    appName: 'Heebaws',
+    createdAt: BASE_TIME,
+    updatedAt: BASE_TIME,
+  },
+];
+
 const RAW_MEMBERS: RawSeedMember[] = [
-  { id: 'hb-001', memberCode: 'HB-001', name: 'Swabeeh VM (Main ID)', mobile: '9847001001', teamName: 'Heebaws Core', place: 'Kozhikode', uplineId: null, uplineBranch: 1, remarks: 'Founder Main Top ID', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-01T08:00:00.000Z' },
-  { id: 'hb-002', memberCode: 'HB-002', name: 'Amina Rahman', mobile: '9847001002', teamName: 'Malabar Titans', place: 'Malappuram', uplineId: 'hb-001', uplineBranch: 1, remarks: 'Branch 1 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-04T09:00:00.000Z' },
-  { id: 'hb-003', memberCode: 'HB-003', name: 'Faisal Kareem', mobile: '9847001003', teamName: 'Cochin Pioneers', place: 'Kochi', uplineId: 'hb-001', uplineBranch: 2, remarks: 'Branch 2 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-05T10:00:00.000Z' },
-  { id: 'hb-004', memberCode: 'HB-004', name: 'Neha Nair', mobile: '9847001004', teamName: 'Malabar Titans', place: 'Kozhikode', uplineId: 'hb-002', uplineBranch: 1, remarks: 'Consistent retail builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-10T11:00:00.000Z' },
-  { id: 'hb-005', memberCode: 'HB-005', name: 'Roshan Mathew', mobile: '9847001005', teamName: 'Malabar Titans', place: 'Thrissur', uplineId: 'hb-002', uplineBranch: 2, remarks: 'Strong Branch 2 recruiter', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-12T11:30:00.000Z' },
-  { id: 'hb-006', memberCode: 'HB-006', name: 'Safiya Ashraf', mobile: '9847001006', teamName: 'Cochin Pioneers', place: 'Ernakulam', uplineId: 'hb-003', uplineBranch: 1, remarks: 'Branch 1 coordinator', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-15T12:00:00.000Z' },
-  { id: 'hb-007', memberCode: 'HB-007', name: 'Arjun Menon', mobile: '9847001007', teamName: 'Cochin Pioneers', place: 'Trivandrum', uplineId: 'hb-003', uplineBranch: 2, remarks: 'Expanding Trivandrum cluster', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-18T14:00:00.000Z' },
-  { id: 'hb-008', memberCode: 'HB-008', name: 'Zainab Latheef', mobile: '9847001008', teamName: 'Calicut Achievers', place: 'Kozhikode', uplineId: 'hb-004', uplineBranch: 1, remarks: 'Top team builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-01T09:30:00.000Z' },
-  { id: 'hb-009', memberCode: 'HB-009', name: 'Deepak Varghese', mobile: '9847001009', teamName: 'Calicut Achievers', place: 'Kannur', uplineId: 'hb-004', uplineBranch: 2, remarks: 'Active weekly BV contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-03T10:15:00.000Z' },
-  { id: 'hb-010', memberCode: 'HB-010', name: 'Hiba Rasheed', mobile: '9847001010', teamName: 'Malabar Titans', place: 'Tirur', uplineId: 'hb-005', uplineBranch: 1, remarks: 'Branch 1 champion', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-08T15:00:00.000Z' },
-  { id: 'hb-011', memberCode: 'HB-011', name: 'Kiran Thomas', mobile: '9847001011', teamName: 'Malabar Titans', place: 'Palakkad', uplineId: 'hb-005', uplineBranch: 2, remarks: 'New distributor onboarding', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-12T16:20:00.000Z' },
-  { id: 'hb-012', memberCode: 'HB-012', name: 'Meera Krishnan', mobile: '9847001012', teamName: 'Cochin Pioneers', place: 'Aluva', uplineId: 'hb-006', uplineBranch: 1, remarks: 'Fast-start qualifier', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-19T11:10:00.000Z' },
-  { id: 'hb-013', memberCode: 'HB-013', name: 'Salman Farooq', mobile: '9847001013', teamName: 'Cochin Pioneers', place: 'Kottayam', uplineId: 'hb-006', uplineBranch: 2, remarks: 'Monthly repeat BV member', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-24T13:45:00.000Z' },
-  { id: 'hb-014', memberCode: 'HB-014', name: 'Ananya Sreedhar', mobile: '9847001014', teamName: 'Trivandrum Wave', place: 'Trivandrum', uplineId: 'hb-007', uplineBranch: 1, remarks: 'Leading south zone team', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-02T09:00:00.000Z' },
-  { id: 'hb-015', memberCode: 'HB-015', name: 'Imran Siddiq', mobile: '9847001015', teamName: 'Trivandrum Wave', place: 'Kollam', uplineId: 'hb-007', uplineBranch: 2, remarks: 'Joined under Arjun Branch 2', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-10T10:30:00.000Z' },
-  { id: 'hb-016', memberCode: 'HB-016', name: 'Lakshmi Pradeep', mobile: '9847001016', teamName: 'Calicut Achievers', place: 'Vadakara', uplineId: 'hb-008', uplineBranch: 1, remarks: 'Branch 1 contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-18T14:20:00.000Z' },
+  {
+    id: UMER_OP_PROFILE.id,
+    memberCode: UMER_OP_PROFILE.memberCode,
+    name: UMER_OP_PROFILE.name,
+    mobile: UMER_OP_PROFILE.mobile,
+    teamName: UMER_OP_PROFILE.teamName,
+    place: UMER_OP_PROFILE.place,
+    uplineId: null,
+    uplineBranch: 1,
+    personalBv: UMER_OP_PROFILE.personalBv,
+    branch1TotalBv: UMER_OP_PROFILE.branch1TotalBv,
+    branch2TotalBv: UMER_OP_PROFILE.branch2TotalBv,
+    branch1ActiveBv: UMER_OP_PROFILE.branch1ActiveBv,
+    branch2ActiveBv: UMER_OP_PROFILE.branch2ActiveBv,
+    remarks: 'Top Network Admin above all',
+    pinCode: DEFAULT_USER_PASSWORD,
+    createdAt: '2026-08-15T08:00:00.000Z',
+  },
+  {
+    id: SADAKKATHULLA_PROFILE.id,
+    memberCode: SADAKKATHULLA_PROFILE.memberCode,
+    name: SADAKKATHULLA_PROFILE.name,
+    mobile: SADAKKATHULLA_PROFILE.mobile,
+    teamName: SADAKKATHULLA_PROFILE.teamName,
+    place: SADAKKATHULLA_PROFILE.place,
+    uplineId: SADAKKATHULLA_PROFILE.uplineId,
+    uplineBranch: SADAKKATHULLA_PROFILE.uplineBranch,
+    personalBv: SADAKKATHULLA_PROFILE.personalBv,
+    branch1TotalBv: SADAKKATHULLA_PROFILE.branch1TotalBv,
+    branch2TotalBv: SADAKKATHULLA_PROFILE.branch2TotalBv,
+    branch1ActiveBv: SADAKKATHULLA_PROFILE.branch1ActiveBv,
+    branch2ActiveBv: SADAKKATHULLA_PROFILE.branch2ActiveBv,
+    remarks: 'User & Admin under UMER OP (Branch 1)',
+    pinCode: DEFAULT_USER_PASSWORD,
+    createdAt: '2026-08-20T08:00:00.000Z',
+  },
 ];
 
 export function createStarterDataset(): {
@@ -124,10 +241,10 @@ export function createStarterDataset(): {
   settings: BusinessSettings;
   subAdmins: SubAdmin[];
 } {
-  let members: Member[] = [];
+  const members: Member[] = [];
   for (const raw of RAW_MEMBERS) {
     const chain = buildAncestorChain(members, raw.uplineId);
-    members.push({
+    const base: Member = {
       id: raw.id,
       memberCode: raw.memberCode,
       name: raw.name,
@@ -139,11 +256,11 @@ export function createStarterDataset(): {
       ancestorIds: chain.ancestorIds,
       ancestorUids: [],
       ownerUid: '',
-      personalBv: 0,
-      branch1TotalBv: 0,
-      branch2TotalBv: 0,
-      branch1ActiveBv: 0,
-      branch2ActiveBv: 0,
+      personalBv: raw.personalBv,
+      branch1TotalBv: raw.branch1TotalBv,
+      branch2TotalBv: raw.branch2TotalBv,
+      branch1ActiveBv: raw.branch1ActiveBv,
+      branch2ActiveBv: raw.branch2ActiveBv,
       totalPaidIncome: 0,
       rankLevel: 0,
       rankName: 'Starter',
@@ -151,78 +268,23 @@ export function createStarterDataset(): {
       pinCode: raw.pinCode,
       createdAt: raw.createdAt,
       updatedAt: raw.createdAt,
+    };
+    const rank = computeRankForMember(base, STARTER_RANK_RULES, DEFAULT_SETTINGS.rankBasis);
+    members.push({
+      ...base,
+      rankLevel: rank.rankLevel,
+      rankName: rank.rankName,
     });
   }
-
-  const purchaseSeeds: Array<{ memberId: string; productId: string; qty: number; date: string; notes: string }> = [
-    { memberId: 'hb-001', productId: 'prod-1', qty: 2, date: '2026-11-19T09:30:00.000Z', notes: 'Main ID self-purchase (personal use)' },
-    { memberId: 'hb-001', productId: 'prod-3', qty: 1, date: '2026-12-06T10:15:00.000Z', notes: 'Main ID personal serum order' },
-    { memberId: 'hb-008', productId: 'prod-5', qty: 4, date: '2026-11-20T10:00:00.000Z', notes: 'Opening kit order' },
-    { memberId: 'hb-009', productId: 'prod-4', qty: 3, date: '2026-11-21T11:30:00.000Z', notes: 'Team demo stock' },
-    { memberId: 'hb-010', productId: 'prod-3', qty: 3, date: '2026-11-22T14:00:00.000Z', notes: 'Skincare bundle' },
-    { memberId: 'hb-011', productId: 'prod-1', qty: 3, date: '2026-11-24T15:10:00.000Z', notes: 'Monthly wellness' },
-    { memberId: 'hb-016', productId: 'prod-4', qty: 2, date: '2026-11-25T16:00:00.000Z', notes: 'Home Care set' },
-    { memberId: 'hb-012', productId: 'prod-5', qty: 4, date: '2026-11-26T09:40:00.000Z', notes: 'Starter pack bulk' },
-    { memberId: 'hb-013', productId: 'prod-2', qty: 4, date: '2026-11-28T13:15:00.000Z', notes: 'Family immunity pack' },
-    { memberId: 'hb-014', productId: 'prod-5', qty: 3, date: '2026-12-01T10:20:00.000Z', notes: 'Trivandrum launch' },
-    { memberId: 'hb-015', productId: 'prod-3', qty: 2, date: '2026-12-03T12:05:00.000Z', notes: 'Serum order' },
-    { memberId: 'hb-004', productId: 'prod-1', qty: 2, date: '2026-12-05T15:30:00.000Z', notes: 'Personal restock' },
-    { memberId: 'hb-006', productId: 'prod-6', qty: 4, date: '2026-12-07T11:00:00.000Z', notes: 'Matcha repeat order' },
-  ];
-
-  const productMap = new Map(STARTER_PRODUCTS.map((p) => [p.id, p]));
-  const purchases: Purchase[] = [];
-
-  purchaseSeeds.forEach((seed, idx) => {
-    const member = members.find((m) => m.id === seed.memberId)!;
-    const product = productMap.get(seed.productId)!;
-    const totalBv = product.bv * seed.qty;
-    const totalPrice = product.price * seed.qty;
-
-    purchases.push({
-      id: `pur-${String(idx + 1).padStart(3, '0')}`,
-      memberId: member.id,
-      memberCode: member.memberCode,
-      memberName: member.name,
-      ownerUid: '',
-      ancestorUids: [],
-      productId: product.id,
-      productName: 'Main ID (Personal)',
-      creditTarget: 'personal',
-      quantity: seed.qty,
-      unitPrice: product.price,
-      unitBv: product.bv,
-      totalPrice,
-      totalBv,
-      status: 'confirmed',
-      notes: seed.notes,
-      createdAt: seed.date,
-      updatedAt: seed.date,
-    });
-
-    const applied = applyBvDeltaToTree(
-      members,
-      member.id,
-      totalBv,
-      STARTER_RANK_RULES,
-      DEFAULT_SETTINGS.rankBasis,
-      seed.date,
-      'personal'
-    );
-    members = applied.updatedMembers;
-  });
-
-  // Sort purchases newest first
-  purchases.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return {
     members,
     products: STARTER_PRODUCTS,
-    purchases,
+    purchases: [],
     rankRules: STARTER_RANK_RULES,
     notices: STARTER_NOTICES,
     settlements: [],
     settings: DEFAULT_SETTINGS,
-    subAdmins: [],
+    subAdmins: STARTER_SUB_ADMINS,
   };
 }

@@ -69,6 +69,7 @@ function AppShell() {
         onChangeAdminPassword={store.changeAdminPassword}
         onChangeSubAdminPassword={store.changeSubAdminPassword}
         onAddSubAdmin={store.addSubAdmin}
+        onCreateAdminOrganization={store.createAdminOrganization}
         onUpdateSubAdmin={store.updateSubAdmin}
         onDeleteSubAdmin={store.deleteSubAdmin}
         onUpdateAppName={store.updateAppName}

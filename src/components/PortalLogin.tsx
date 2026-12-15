@@ -297,7 +297,7 @@ export function PortalLogin({
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="e.g. HB-002, 9847001002, or heebaws"
+                    placeholder="e.g. 4244898836, 9947311511, or heebaws"
                     autoComplete="username"
                     autoCapitalize="none"
                     autoCorrect="off"
@@ -353,13 +353,7 @@ export function PortalLogin({
                     </span>
                   </p>
                   <p>
-                    <span className="font-semibold text-slate-700">Leaders &amp; Members:</span> ID Number (
-                    <span className="font-mono text-slate-700">HB-002</span>) or Phone Number (
-                    <span className="font-mono text-slate-700">9847001002</span>) · Default password:{' '}
-                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM2015</span>
-                  </p>
-                  <p>
-                    <span className="font-semibold text-slate-700">Delegated Admins:</span> assigned username · Default password:{' '}
+                    <span className="font-semibold text-slate-700">Admins, Leaders &amp; Members:</span> ID Number or Phone Number · Default password:{' '}
                     <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM2015</span>
                   </p>
                 </div>

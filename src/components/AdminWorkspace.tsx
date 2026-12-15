@@ -22,7 +22,6 @@ import {
   ShieldCheck,
   Tag,
   Trash2,
-  UserCheck,
   UserPlus,
   Users,
   Wallet,
@@ -47,6 +46,7 @@ import {
   DEFAULT_USER_PASSWORD,
   filterAndPaginateMembers,
   getBvTargetLabel,
+  getDownlineMembers,
   isSuperAdminRole,
   resolveAdminScopedMembers,
   resolveEffectiveAppName,
@@ -61,10 +61,10 @@ import { MemberFormModal } from './MemberFormModal';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
 import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
-import { BvEntryBuilderForm, getProductCategoryIcon, QuickBvModal } from './QuickPurchaseModal';
+import { getProductCategoryIcon, QuickBvModal } from './QuickPurchaseModal';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
-type AdminTab = 'overview' | 'mainid' | 'tree' | 'members' | 'purchases' | 'catalog' | 'admins' | 'notices';
+type AdminTab = 'overview' | 'tree' | 'members' | 'purchases' | 'catalog' | 'admins' | 'notices';
 
 interface AdminWorkspaceProps {
   session: ActiveSession;
@@ -100,6 +100,20 @@ interface AdminWorkspaceProps {
     scopedMemberId: string | null;
     appName: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onCreateAdminOrganization: (input: {
+    memberCode: string;
+    name: string;
+    mobile: string;
+    place?: string;
+    teamName: string;
+    appName: string;
+    password: string;
+    uplineId: string | null;
+    uplineBranch: BranchNumber;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateSubAdmin: (
     subAdminId: string,
     updates: {
@@ -112,7 +126,7 @@ interface AdminWorkspaceProps {
   onDeleteSubAdmin: (subAdminId: string) => Promise<void>;
   onUpdateAppName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenThemeEditor: () => void;
-  onResetDemo: () => void;
+  onResetDemo: () => void | Promise<void>;
   onLogout: () => Promise<void>;
   onAddMember: (input: {
     memberCode: string;
@@ -210,6 +224,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     onChangeAdminPassword,
     onChangeSubAdminPassword,
     onAddSubAdmin,
+    onCreateAdminOrganization,
     onUpdateSubAdmin,
     onDeleteSubAdmin,
     onUpdateAppName,
@@ -250,7 +265,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   const [profileMemberId, setProfileMemberId] = useState<string | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
-  const [defaultUplineId, setDefaultUplineId] = useState(settings.rootMemberId);
+  const [defaultUplineId, setDefaultUplineId] = useState('');
   const [defaultBranch, setDefaultBranch] = useState<BranchNumber>(1);
 
   // Weekly settlement state
@@ -282,12 +297,21 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   const [appNameMsg, setAppNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Delegated Admins form state (Super Admin only)
+  const [subAdminFormMode, setSubAdminFormMode] = useState<'new_org' | 'promote'>('new_org');
   const [editingSubAdmin, setEditingSubAdmin] = useState<SubAdmin | null>(null);
   const [subAdminUsername, setSubAdminUsername] = useState('');
   const [subAdminDisplayName, setSubAdminDisplayName] = useState('');
+  const [subAdminPhone, setSubAdminPhone] = useState('');
+  const [subAdminPlace, setSubAdminPlace] = useState('');
   const [subAdminPassword, setSubAdminPassword] = useState(DEFAULT_USER_PASSWORD);
   const [subAdminScopedMemberId, setSubAdminScopedMemberId] = useState('');
+  const [subAdminParentId, setSubAdminParentId] = useState('');
+  const [subAdminParentBranch, setSubAdminParentBranch] = useState<BranchNumber>(1);
+  const [subAdminTeamName, setSubAdminTeamName] = useState('');
   const [subAdminAppName, setSubAdminAppName] = useState('');
+  const [subAdminInitPbv, setSubAdminInitPbv] = useState('');
+  const [subAdminInitB1, setSubAdminInitB1] = useState('');
+  const [subAdminInitB2, setSubAdminInitB2] = useState('');
   const [subAdminMsg, setSubAdminMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Product Form state
@@ -350,7 +374,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     [isSuperAdmin, purchases, scopedMemberIdSet]
   );
 
-  const rootMember = useMemo(() => {
+  const topTreeRootMember = useMemo(() => {
     if (!isSuperAdmin && session.scopedMemberId) {
       return (
         scopedMembers.find((m) => m.id === session.scopedMemberId) ??
@@ -359,12 +383,33 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       );
     }
     return (
-      members.find((m) => m.id === settings.rootMemberId) ??
-      members.find((m) => m.uplineId === null) ??
-      members[0] ??
+      scopedMembers.find((m) => m.uplineId === null) ??
+      scopedMembers.find((m) => m.id === settings.rootMemberId) ??
+      scopedMembers[0] ??
       null
     );
-  }, [isSuperAdmin, members, scopedMembers, session.scopedMemberId, settings.rootMemberId]);
+  }, [isSuperAdmin, scopedMembers, session.scopedMemberId, settings.rootMemberId]);
+
+  const rootMember = useMemo(() => {
+    if (isSuperAdmin) {
+      return null;
+    }
+    if (session.scopedMemberId) {
+      return (
+        scopedMembers.find((m) => m.id === session.scopedMemberId) ??
+        scopedMembers[0] ??
+        null
+      );
+    }
+    return (
+      (session.memberId
+        ? scopedMembers.find((m) => m.id === session.memberId)
+        : null) ??
+      scopedMembers.find((m) => m.uplineId === null) ??
+      scopedMembers[0] ??
+      null
+    );
+  }, [isSuperAdmin, scopedMembers, session.memberId, session.scopedMemberId]);
 
   const rootPayout = useMemo(
     () =>
@@ -399,6 +444,20 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         .filter((item) => item.preview.matchedBv > 0)
         .sort((a, b) => b.preview.payoutAmount - a.preview.payoutAmount),
     [members, settings.payoutRate]
+  );
+
+  const totalEligiblePayoutAmount = useMemo(
+    () =>
+      eligibleForPayout.reduce(
+        (sum, item) => Number((sum + item.preview.payoutAmount).toFixed(2)),
+        0
+      ),
+    [eligibleForPayout]
+  );
+
+  const topRootsCount = useMemo(
+    () => members.filter((m) => m.uplineId === null).length,
+    [members]
   );
 
   const totalConfirmedBv = useMemo(
@@ -446,6 +505,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         : [],
     [rootMember, scopedPurchases]
   );
+  void mainIdSelfPurchases;
+  void rootPayout;
 
   const filteredPurchases = useMemo(() => {
     const q = purchaseSearch.trim().toLowerCase();
@@ -491,7 +552,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
   const openAddMemberModal = (uplineId?: string, branch: BranchNumber = 1) => {
     setEditingMember(null);
-    setDefaultUplineId(uplineId || rootMember?.id || scopedMembers[0]?.id || '');
+    setDefaultUplineId(uplineId || topTreeRootMember?.id || scopedMembers[0]?.id || '');
     setDefaultBranch(branch);
     setMemberModalOpen(true);
   };
@@ -528,7 +589,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   };
 
   const openQuickBv = (memberId?: string) => {
-    setQbMemberId(memberId || rootMember?.id || scopedMembers[0]?.id || '');
+    setQbMemberId(memberId || topTreeRootMember?.id || scopedMembers[0]?.id || '');
     setQuickBvOpen(true);
   };
 
@@ -583,9 +644,6 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       label: isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview',
       icon: <LayoutDashboard className="w-4 h-4" />,
     },
-    ...(isSuperAdmin
-      ? [{ id: 'mainid' as const, label: 'My Main ID', icon: <UserCheck className="w-4 h-4" /> }]
-      : []),
     { id: 'tree', label: 'Member Tree', icon: <GitBranch className="w-4 h-4" /> },
     { id: 'members', label: 'Members & Search', icon: <Users className="w-4 h-4" /> },
     { id: 'purchases', label: 'BV Ledger', icon: <Receipt className="w-4 h-4" /> },
@@ -602,14 +660,45 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     navItems.find((n) => n.id === tab)?.label ??
     (isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview');
 
-  const resetSubAdminForm = () => {
+  const adminByMemberId = useMemo(() => {
+    const map = new Map<string, SubAdmin>();
+    for (const sa of subAdmins) {
+      if (sa.scopedMemberId) {
+        map.set(sa.scopedMemberId, sa);
+      }
+    }
+    return map;
+  }, [subAdmins]);
+
+  const resetSubAdminForm = (nextMode: 'new_org' | 'promote' = subAdminFormMode) => {
     setEditingSubAdmin(null);
+    setSubAdminFormMode(nextMode);
     setSubAdminUsername('');
     setSubAdminDisplayName('');
+    setSubAdminPhone('');
+    setSubAdminPlace('');
     setSubAdminPassword(DEFAULT_USER_PASSWORD);
     setSubAdminScopedMemberId('');
+    setSubAdminParentId('');
+    setSubAdminParentBranch(1);
+    setSubAdminTeamName('');
     setSubAdminAppName(settings.appName || 'Heebaws');
+    setSubAdminInitPbv('');
+    setSubAdminInitB1('');
+    setSubAdminInitB2('');
     setSubAdminMsg(null);
+  };
+
+  const openPromoteMemberToAdmin = (member: Member) => {
+    setEditingSubAdmin(null);
+    setSubAdminFormMode('promote');
+    setSubAdminScopedMemberId(member.id);
+    setSubAdminUsername(member.memberCode);
+    setSubAdminDisplayName(member.name);
+    setSubAdminPassword(DEFAULT_USER_PASSWORD);
+    setSubAdminAppName(member.teamName || settings.appName || 'Heebaws');
+    setSubAdminMsg(null);
+    setTab('admins');
   };
 
   const handleSubAdminFormSubmit = async (e: React.FormEvent) => {
@@ -625,9 +714,43 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       if (!res.ok) {
         setSubAdminMsg({ ok: false, text: res.error || 'Could not update admin.' });
       } else {
-        resetSubAdminForm();
+        resetSubAdminForm(subAdminFormMode);
         setSubAdminMsg({ ok: true, text: 'Admin account updated.' });
       }
+      return;
+    }
+
+    if (subAdminFormMode === 'new_org') {
+      const res = await onCreateAdminOrganization({
+        memberCode: subAdminUsername,
+        name: subAdminDisplayName,
+        mobile: subAdminPhone,
+        place: subAdminPlace,
+        teamName: subAdminTeamName || `${subAdminDisplayName} Org`,
+        appName: subAdminAppName.trim() || subAdminTeamName.trim() || settings.appName || 'Heebaws',
+        password: subAdminPassword || DEFAULT_USER_PASSWORD,
+        uplineId: subAdminParentId || null,
+        uplineBranch: subAdminParentBranch,
+        initialPersonalBv: Number(subAdminInitPbv) || 0,
+        initialBranch1Bv: Number(subAdminInitB1) || 0,
+        initialBranch2Bv: Number(subAdminInitB2) || 0,
+      });
+      if (!res.ok) {
+        setSubAdminMsg({ ok: false, text: res.error || 'Could not create admin organization.' });
+      } else {
+        const createdCode = subAdminUsername.trim().toUpperCase();
+        const createdPass = subAdminPassword || DEFAULT_USER_PASSWORD;
+        resetSubAdminForm('new_org');
+        setSubAdminMsg({
+          ok: true,
+          text: `Created admin ${createdCode} with isolated organization (password "${createdPass}").`,
+        });
+      }
+      return;
+    }
+
+    if (!subAdminScopedMemberId) {
+      setSubAdminMsg({ ok: false, text: 'Select an existing user to promote to Admin.' });
       return;
     }
 
@@ -635,16 +758,16 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       username: subAdminUsername,
       displayName: subAdminDisplayName,
       password: subAdminPassword || DEFAULT_USER_PASSWORD,
-      scopedMemberId: subAdminScopedMemberId || null,
+      scopedMemberId: subAdminScopedMemberId,
       appName: subAdminAppName.trim() || settings.appName || 'Heebaws',
     });
     if (!res.ok) {
-      setSubAdminMsg({ ok: false, text: res.error || 'Could not create admin.' });
+      setSubAdminMsg({ ok: false, text: res.error || 'Could not promote user to admin.' });
     } else {
-      resetSubAdminForm();
+      resetSubAdminForm('promote');
       setSubAdminMsg({
         ok: true,
-        text: `Created admin account with default password "${subAdminPassword || DEFAULT_USER_PASSWORD}".`,
+        text: `Promoted user to Admin over their own organization (password "${subAdminPassword || DEFAULT_USER_PASSWORD}").`,
       });
     }
   };
@@ -699,10 +822,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               {session.mode === 'cloud' ? 'Cloud Sync Active' : 'Local Workspace'}
             </p>
           </div>
-          {isSuperAdmin && session.mode === 'demo' && (
+          {isSuperAdmin && (
             <button
               type="button"
-              onClick={onResetDemo}
+              onClick={() => void onResetDemo()}
               className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg text-left transition-colors"
             >
               Reset Starter Data
@@ -798,12 +921,12 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               </nav>
             </div>
             <div className="space-y-1 border-t border-slate-800 pt-3">
-              {isSuperAdmin && session.mode === 'demo' && (
+              {isSuperAdmin && (
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    onResetDemo();
+                    void onResetDemo();
                   }}
                   className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white text-left"
                 >
@@ -944,7 +1067,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   Cloud Database Ready
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Your Firestore workspace is currently empty. Load starter products, rank rules, and sample members or add your own Main ID.
+                  Your Firestore workspace is currently empty. Load the starter catalog, rank rules, and UMER OP &amp; SADAKKATHULLA accounts, then manage admins under Manage Admins.
                 </p>
               </div>
               <button
@@ -961,62 +1084,60 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           {/* OVERVIEW TAB (Super Admin: Weekly BV & Payouts | Delegated Admin: Team BV Overview) */}
           {tab === 'overview' && isSuperAdmin && (
             <div className="space-y-6">
-              {/* 4-column KPI strip */}
+              {/* 4-column KPI strip (Developer / Platform Control) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-500">Main ID Personal BV</p>
-                    <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <p className="text-xs text-slate-500">Admin Organizations</p>
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                    {(rootMember?.personalBv ?? 0).toLocaleString()} BV
+                    {subAdmins.length}
                   </p>
                   <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} Main ID entry(ies) · Separate from B1/B2
+                    {topRootsCount} top root(s) · {members.length} member(s)
                   </p>
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-500">Branch 1 Weekly BV</p>
-                    <ArrowDownLeft className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <p className="text-xs text-slate-500">Total Network BV</p>
+                    <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                    {(rootMember?.branch1ActiveBv ?? 0).toLocaleString()} BV
+                    {totalConfirmedBv.toLocaleString()} BV
                   </p>
                   <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    All-time: {(rootMember?.branch1TotalBv ?? 0).toLocaleString()} BV
-                  </p>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-500">Branch 2 Weekly BV</p>
-                    <ArrowDownRight className="w-4 h-4 text-indigo-700 shrink-0" />
-                  </div>
-                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                    {(rootMember?.branch2ActiveBv ?? 0).toLocaleString()} BV
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    All-time: {(rootMember?.branch2TotalBv ?? 0).toLocaleString()} BV
+                    {scopedPurchases.filter((p) => p.status === 'confirmed').length} ledger entry(ies)
                   </p>
                 </div>
 
                 <div className="bg-white border border-emerald-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs text-emerald-800">
-                      Weekly BV Payout ({(settings.payoutRate * 100).toFixed(1)}%)
+                      Pending Payout Pool ({(settings.payoutRate * 100).toFixed(1)}%)
                     </p>
                     <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
                     {settings.currencySymbol}
-                    {rootPayout.payoutAmount.toLocaleString()}
+                    {totalEligiblePayoutAmount.toLocaleString()}
                   </p>
                   <p className="mt-1 text-xs text-emerald-700 tabular-nums truncate">
-                    Matched {rootPayout.matchedBv.toLocaleString()} · Carry B1{' '}
-                    {rootPayout.carryForwardBranch1.toLocaleString()} · B2{' '}
-                    {rootPayout.carryForwardBranch2.toLocaleString()}
+                    {eligibleForPayout.length} eligible member(s) in queue
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Products &amp; Ranks</p>
+                    <Package className="w-4 h-4 text-indigo-700 shrink-0" />
+                  </div>
+                  <p className="mt-1.5 text-2xl font-mono font-bold text-slate-900 tabular-nums">
+                    {rankRules.length} Ranks
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {products.length} catalog item(s) configured
                   </p>
                 </div>
               </div>
@@ -1025,15 +1146,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <button
                   type="button"
-                  onClick={() => openQuickBv()}
+                  onClick={() => setTab('admins')}
                   className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
                 >
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                    <PlusCircle className="w-4 h-4" />
+                    <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Add BV</p>
-                    <p className="text-[11px] text-slate-500 truncate">Credit B1, Main ID, or B2</p>
+                    <p className="text-xs font-semibold text-slate-900 truncate">Manage Admins</p>
+                    <p className="text-[11px] text-slate-500 truncate">Add or manage admin orgs</p>
                   </div>
                 </button>
                 <button
@@ -1051,6 +1172,19 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => openQuickBv()}
+                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
+                >
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <PlusCircle className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Add BV</p>
+                    <p className="text-[11px] text-slate-500 truncate">Credit B1, Main ID, or B2</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTab('tree')}
                   className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
                 >
@@ -1059,20 +1193,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900 truncate">Member Tree</p>
-                    <p className="text-[11px] text-slate-500 truncate">{scopedMembers.length} members</p>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('catalog')}
-                  className="p-3 sm:p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-xl text-left flex items-center gap-2.5 sm:gap-3 transition-colors"
-                >
-                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                    <Package className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Products &amp; Ranks</p>
-                    <p className="text-[11px] text-slate-500 truncate">{products.length} items · {rankRules.length} ranks</p>
+                    <p className="text-[11px] text-slate-500 truncate">{scopedMembers.length} member(s)</p>
                   </div>
                 </button>
               </div>
@@ -1231,7 +1352,9 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-500">Team Scope</p>
+                    <p className="text-xs text-slate-500">
+                      {session.scopedMemberId ? 'User & Team Admin' : 'Top Admin ID'}
+                    </p>
                     <Users className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-xl font-bold text-slate-900 truncate">
@@ -1240,7 +1363,24 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   <p className="mt-1 text-xs text-slate-500 tabular-nums">
                     {rootMember ? `${rootMember.memberCode} · ` : ''}
                     {scopedMembers.length} member(s)
+                    {rootMember?.personalBv ? ` · PBV ${rootMember.personalBv.toLocaleString()}` : ''}
                   </p>
+                  {rootMember && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-500 truncate">
+                        {rootMember.uplineId && memberMap.get(rootMember.uplineId)
+                          ? `Under ${memberMap.get(rootMember.uplineId)!.name} (Branch ${rootMember.uplineBranch})`
+                          : rootMember.rankName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProfileMemberId(rootMember.id)}
+                        className="font-semibold text-emerald-700 hover:underline shrink-0"
+                      >
+                        My Profile
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -1271,14 +1411,14 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
                 <div className="bg-white border border-emerald-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-emerald-800">Confirmed Team BV</p>
+                    <p className="text-xs text-emerald-800">Active Logged BV</p>
                     <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
                     {totalConfirmedBv.toLocaleString()} BV
                   </p>
                   <p className="mt-1 text-xs text-emerald-700 tabular-nums">
-                    {scopedPurchases.filter((p) => p.status === 'confirmed').length} confirmed BV entries
+                    {scopedPurchases.filter((p) => p.status === 'confirmed').length} auto-confirmed entries (no approval needed)
                   </p>
                 </div>
               </div>
@@ -1340,160 +1480,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </div>
           )}
 
-          {/* MY MAIN ID (PERSONAL BV & BRANCHES) TAB */}
-          {tab === 'mainid' && isSuperAdmin && rootMember && (
-            <div className="space-y-6">
-              <div className="grid lg:grid-cols-12 gap-6">
-                <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-mono text-emerald-700">
-                        {rootMember.memberCode} · {rootMember.rankName}
-                      </p>
-                      <h2 className="text-lg font-bold text-slate-900 mt-0.5">
-                        {rootMember.name}
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-1">
-                        Your Main ID tracks personal BV separately from your Branch 1 and Branch 2 volume ({members.length} total network members, {totalConfirmedBv.toLocaleString()} total network BV).
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-3 gap-6 py-4 border-y border-slate-200 sm:divide-x sm:divide-slate-200">
-                    <div>
-                      <p className="text-xs text-slate-500">Main ID Personal BV</p>
-                      <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                        {rootMember.personalBv.toLocaleString()} BV
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        {mainIdSelfPurchases.filter((p) => p.status === 'confirmed').length} BV entry(ies)
-                      </p>
-                    </div>
-                    <div className="sm:pl-6">
-                      <p className="text-xs text-slate-500">Branch 1 Weekly BV</p>
-                      <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                        {rootMember.branch1ActiveBv.toLocaleString()} BV
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        All-time: {rootMember.branch1TotalBv.toLocaleString()}
-                      </p>
-                    </div>
-                    <div className="sm:pl-6">
-                      <p className="text-xs text-slate-500">Branch 2 Weekly BV</p>
-                      <p className="mt-1 text-2xl font-mono font-bold text-slate-900 tabular-nums">
-                        {rootMember.branch2ActiveBv.toLocaleString()} BV
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        All-time: {rootMember.branch2TotalBv.toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
-                    <div>
-                      <span className="text-slate-600">This Week&apos;s BV Calculation: </span>
-                      <span className="font-mono font-semibold text-emerald-800 tabular-nums">
-                        12.5% × {rootPayout.matchedBv.toLocaleString()} BV = {settings.currencySymbol}
-                        {rootPayout.payoutAmount.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="font-mono text-slate-600 tabular-nums">
-                      Carry-Forward: B1 {rootPayout.carryForwardBranch1.toLocaleString()} · B2{' '}
-                      {rootPayout.carryForwardBranch2.toLocaleString()}
-                    </div>
-                  </div>
-                </section>
-
-                <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <PlusCircle className="w-4 h-4 text-emerald-700" />
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Add BV on Main ID
-                    </h2>
-                  </div>
-                  <BvEntryBuilderForm
-                    members={[rootMember]}
-                    selectedMemberId={rootMember.id}
-                    onChangeMemberId={() => undefined}
-                    initialTarget="personal"
-                    selfMemberId={rootMember.id}
-                    onSubmit={onAdminLogBvEntry}
-                    submitLabel="Add BV"
-                  />
-                </section>
-              </div>
-
-              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Main ID BV Entries ({mainIdSelfPurchases.length})
-                  </h2>
-                </div>
-                {mainIdSelfPurchases.length === 0 ? (
-                  <p className="p-8 text-center text-sm text-slate-500">
-                    No BV entries recorded on your Main ID yet.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                        <tr>
-                          <th className="py-3 px-4 font-medium">Date</th>
-                          <th className="py-3 px-4 font-medium">Credited To</th>
-                          <th className="py-3 px-4 font-medium text-right">BV</th>
-                          <th className="py-3 px-4 font-medium">Note</th>
-                          <th className="py-3 px-4 font-medium">Status</th>
-                          <th className="py-3 px-4 font-medium text-right">Manage</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {mainIdSelfPurchases.map((p) => (
-                          <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                              {new Date(p.createdAt).toLocaleDateString()}
-                            </td>
-                            <td className="py-3 px-4 font-medium text-slate-900">
-                              {getBvTargetLabel(p.creditTarget)}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                              +{p.totalBv.toLocaleString()} BV
-                            </td>
-                            <td className="py-3 px-4 text-slate-600">{p.notes || '—'}</td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={
-                                  p.status === 'confirmed'
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-red-600 font-medium'
-                                }
-                              >
-                                {p.status === 'confirmed' ? 'Confirmed' : 'Rejected'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => openEditBvEntry(p)}
-                                className="text-emerald-700 hover:underline font-medium"
-                              >
-                                Edit / Reject
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
           {/* MEMBER TREE TAB */}
           {tab === 'tree' && (
             <BinaryTreeView
               allMembers={scopedMembers}
-              initialRootId={rootMember?.id || scopedMembers[0]?.id || ''}
+              initialRootId={topTreeRootMember?.id || scopedMembers[0]?.id || ''}
               onSelectProfile={(m) => setProfileMemberId(m.id)}
               onAddUnderMember={(uplineId, branch) => openAddMemberModal(uplineId, branch)}
               onAddBvForMember={(m) => openQuickBv(m.id)}
@@ -1705,7 +1696,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               {memberViewMode === 'tree' ? (
                 <BinaryTreeView
                   allMembers={scopedMembers}
-                  initialRootId={rootMember?.id || scopedMembers[0]?.id || ''}
+                  initialRootId={topTreeRootMember?.id || scopedMembers[0]?.id || ''}
                   onSelectProfile={(m) => setProfileMemberId(m.id)}
                   onAddUnderMember={(uplineId, branch) =>
                     openAddMemberModal(uplineId, branch)
@@ -1824,6 +1815,22 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                     >
                                       Edit
                                     </button>
+                                    {isSuperAdmin &&
+                                      (adminByMemberId.has(m.id) ? (
+                                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                                          Admin
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => openPromoteMemberToAdmin(m)}
+                                          aria-label={`Make ${m.name} Admin`}
+                                          className="text-indigo-700 hover:text-indigo-900 hover:underline font-medium inline-flex items-center gap-1"
+                                        >
+                                          <ShieldCheck className="w-3 h-3" />
+                                          Make Admin
+                                        </button>
+                                      ))}
                                   </div>
                                 </td>
                               </tr>
@@ -1866,26 +1873,28 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             <div className="space-y-5">
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                    {([
-                      { id: 'all', label: 'All Entries' },
-                      { id: 'mainid', label: 'Main ID (Self)' },
-                      { id: 'team', label: 'Team BV' },
-                    ] as const).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setPurchaseScopeFilter(item.id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-                          purchaseScopeFilter === item.id
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
+                  {!isSuperAdmin && rootMember && (
+                    <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                      {([
+                        { id: 'all', label: 'All Entries' },
+                        { id: 'mainid', label: 'Main ID (Self)' },
+                        { id: 'team', label: 'Team BV' },
+                      ] as const).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setPurchaseScopeFilter(item.id)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+                            purchaseScopeFilter === item.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="relative flex-1 min-w-[200px]">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -2469,17 +2478,48 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
           {/* MANAGE ADMINS TAB (Super Admin Only) */}
           {tab === 'admins' && isSuperAdmin && (
-            <div className="grid lg:grid-cols-12 gap-6">
+            <div className="grid lg:grid-cols-12 gap-6 items-start">
               <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                  <h2 className="text-base font-semibold text-slate-900">
-                    {editingSubAdmin ? `Edit Admin: ${editingSubAdmin.username}` : 'Add Delegated Admin'}
-                  </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                    <h2 className="text-base font-semibold text-slate-900">
+                      {editingSubAdmin
+                        ? `Edit Admin: ${editingSubAdmin.username}`
+                        : 'Add Admin Organization'}
+                    </h2>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-600">
-                  Delegated admins can manage their scoped team tree, add BV, review BV Ledger entries, and rename their team app branding. Weekly Payouts, Products &amp; Ranks, Manage Admins, and Reset Starter Data stay exclusive to Super Admin.
+                  Each admin manages only their own organization tree without affecting unrelated admins. Only if an admin is placed under another admin&apos;s Branch 1 or Branch 2 will new BV roll up to that parent admin&apos;s branch.
                 </p>
+
+                {!editingSubAdmin && (
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => resetSubAdminForm('new_org')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        subAdminFormMode === 'new_org'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      New Admin &amp; Org
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => resetSubAdminForm('promote')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        subAdminFormMode === 'promote'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Promote Existing User
+                    </button>
+                  </div>
+                )}
 
                 {subAdminMsg && (
                   <div
@@ -2495,41 +2535,334 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 )}
 
                 <form onSubmit={handleSubAdminFormSubmit} className="space-y-3">
-                  <div>
-                    <label
-                      htmlFor="subadmin-username"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Admin Username
-                    </label>
-                    <input
-                      id="subadmin-username"
-                      type="text"
-                      value={subAdminUsername}
-                      onChange={(e) => setSubAdminUsername(e.target.value)}
-                      disabled={Boolean(editingSubAdmin)}
-                      placeholder="e.g. teamlead1"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg disabled:bg-slate-100"
-                      required
-                    />
-                  </div>
+                  {!editingSubAdmin && subAdminFormMode === 'promote' && (
+                    <div>
+                      <label
+                        htmlFor="subadmin-promote-member"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Select Existing User to Make Admin
+                      </label>
+                      <select
+                        id="subadmin-promote-member"
+                        value={subAdminScopedMemberId}
+                        onChange={(e) => {
+                          const mid = e.target.value;
+                          setSubAdminScopedMemberId(mid);
+                          const chosen = memberMap.get(mid);
+                          if (chosen) {
+                            setSubAdminUsername(chosen.memberCode);
+                            setSubAdminDisplayName(chosen.name);
+                            setSubAdminAppName(chosen.teamName || settings.appName || 'Heebaws');
+                          }
+                        }}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        required
+                      >
+                        <option value="">Choose a user...</option>
+                        {members
+                          .filter((m) => !adminByMemberId.has(m.id))
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.memberCode} · {m.name} ({m.mobile}
+                              {m.place ? ` · ${m.place}` : ''})
+                            </option>
+                          ))}
+                      </select>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Grants Admin access strictly to this user&apos;s own team without modifying any upline or sibling BV.
+                      </p>
+                    </div>
+                  )}
 
-                  <div>
-                    <label
-                      htmlFor="subadmin-display"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Display Name
-                    </label>
-                    <input
-                      id="subadmin-display"
-                      type="text"
-                      value={subAdminDisplayName}
-                      onChange={(e) => setSubAdminDisplayName(e.target.value)}
-                      placeholder="e.g. Amina Admin"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                      required
-                    />
+                  {!editingSubAdmin && subAdminFormMode === 'new_org' && (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="subadmin-username"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            ID Number / Login Username
+                          </label>
+                          <input
+                            id="subadmin-username"
+                            type="text"
+                            value={subAdminUsername}
+                            onChange={(e) => setSubAdminUsername(e.target.value)}
+                            placeholder="e.g. ID Number"
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="subadmin-display"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            Admin Name
+                          </label>
+                          <input
+                            id="subadmin-display"
+                            type="text"
+                            value={subAdminDisplayName}
+                            onChange={(e) => setSubAdminDisplayName(e.target.value)}
+                            placeholder="e.g. Admin Full Name"
+                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="subadmin-phone"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            Phone Number
+                          </label>
+                          <input
+                            id="subadmin-phone"
+                            type="tel"
+                            value={subAdminPhone}
+                            onChange={(e) => setSubAdminPhone(e.target.value)}
+                            placeholder="e.g. 10-digit mobile"
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="subadmin-place"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            Place
+                          </label>
+                          <input
+                            id="subadmin-place"
+                            type="text"
+                            value={subAdminPlace}
+                            onChange={(e) => setSubAdminPlace(e.target.value)}
+                            placeholder="e.g. City / Place"
+                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 space-y-2.5">
+                        <label
+                          htmlFor="subadmin-parent"
+                          className="block text-xs font-medium text-slate-700"
+                        >
+                          Parent Admin Link (Optional)
+                        </label>
+                        <select
+                          id="subadmin-parent"
+                          value={subAdminParentId}
+                          onChange={(e) => setSubAdminParentId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="">Independent Organization (No parent link)</option>
+                          {members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              Under {m.memberCode} · {m.name} ({m.teamName})
+                            </option>
+                          ))}
+                        </select>
+
+                        {subAdminParentId && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSubAdminParentBranch(1)}
+                              className={`py-2 px-3 text-xs font-medium rounded-lg border transition-colors ${
+                                subAdminParentBranch === 1
+                                  ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                                  : 'bg-white border-slate-300 text-slate-700'
+                              }`}
+                            >
+                              Branch 1 of Parent
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSubAdminParentBranch(2)}
+                              className={`py-2 px-3 text-xs font-medium rounded-lg border transition-colors ${
+                                subAdminParentBranch === 2
+                                  ? 'bg-indigo-50 border-indigo-600 text-indigo-800'
+                                  : 'bg-white border-slate-300 text-slate-700'
+                              }`}
+                            >
+                              Branch 2 of Parent
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 space-y-2">
+                        <p className="text-xs font-medium text-slate-700">
+                          Starting BV (Optional · Does not alter parent&apos;s existing BV)
+                        </p>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label
+                              htmlFor="subadmin-init-pbv"
+                              className="block text-[11px] text-slate-500 mb-1"
+                            >
+                              Personal BV
+                            </label>
+                            <input
+                              id="subadmin-init-pbv"
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={subAdminInitPbv}
+                              onChange={(e) => setSubAdminInitPbv(e.target.value)}
+                              placeholder="0"
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="subadmin-init-b1"
+                              className="block text-[11px] text-slate-500 mb-1"
+                            >
+                              Branch 1 BV
+                            </label>
+                            <input
+                              id="subadmin-init-b1"
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={subAdminInitB1}
+                              onChange={(e) => setSubAdminInitB1(e.target.value)}
+                              placeholder="0"
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="subadmin-init-b2"
+                              className="block text-[11px] text-slate-500 mb-1"
+                            >
+                              Branch 2 BV
+                            </label>
+                            <input
+                              id="subadmin-init-b2"
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={subAdminInitB2}
+                              onChange={(e) => setSubAdminInitB2(e.target.value)}
+                              placeholder="0"
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {(editingSubAdmin || subAdminFormMode === 'promote') && (
+                    <>
+                      <div>
+                        <label
+                          htmlFor="subadmin-username"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Admin Username / Login ID
+                        </label>
+                        <input
+                          id="subadmin-username"
+                          type="text"
+                          value={subAdminUsername}
+                          onChange={(e) => setSubAdminUsername(e.target.value)}
+                          disabled={Boolean(editingSubAdmin)}
+                          placeholder="e.g. Member ID"
+                          className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg disabled:bg-slate-100"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="subadmin-display"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Display Name
+                        </label>
+                        <input
+                          id="subadmin-display"
+                          type="text"
+                          value={subAdminDisplayName}
+                          onChange={(e) => setSubAdminDisplayName(e.target.value)}
+                          placeholder="e.g. Admin Full Name"
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                          required
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {editingSubAdmin && (
+                    <div>
+                      <label
+                        htmlFor="subadmin-scope"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Organization Root Member
+                      </label>
+                      <select
+                        id="subadmin-scope"
+                        value={subAdminScopedMemberId}
+                        onChange={(e) => setSubAdminScopedMemberId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">Full Network (All Members)</option>
+                        {members.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.memberCode} · {m.name} ({m.teamName})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {!editingSubAdmin && subAdminFormMode === 'new_org' && (
+                      <div>
+                        <label
+                          htmlFor="subadmin-teamname"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Organization Name
+                        </label>
+                        <input
+                          id="subadmin-teamname"
+                          type="text"
+                          value={subAdminTeamName}
+                          onChange={(e) => setSubAdminTeamName(e.target.value)}
+                          placeholder="e.g. Team / Org Name"
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                        />
+                      </div>
+                    )}
+                    <div className={!editingSubAdmin && subAdminFormMode === 'new_org' ? '' : 'sm:col-span-2'}>
+                      <label
+                        htmlFor="subadmin-appname"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Custom App Name for Team
+                      </label>
+                      <input
+                        id="subadmin-appname"
+                        type="text"
+                        value={subAdminAppName}
+                        onChange={(e) => setSubAdminAppName(e.target.value)}
+                        placeholder={settings.appName || 'Heebaws'}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -2550,50 +2883,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     />
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="subadmin-scope"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Scoped Team Leader (Optional)
-                    </label>
-                    <select
-                      id="subadmin-scope"
-                      value={subAdminScopedMemberId}
-                      onChange={(e) => setSubAdminScopedMemberId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                    >
-                      <option value="">Full Network (All Members)</option>
-                      {members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.memberCode} · {m.name} ({m.teamName})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="subadmin-appname"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Custom App Name for Team
-                    </label>
-                    <input
-                      id="subadmin-appname"
-                      type="text"
-                      value={subAdminAppName}
-                      onChange={(e) => setSubAdminAppName(e.target.value)}
-                      placeholder={settings.appName || 'Heebaws'}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                    />
-                  </div>
-
                   <div className="pt-2 flex justify-end gap-2">
                     {editingSubAdmin && (
                       <button
                         type="button"
-                        onClick={resetSubAdminForm}
+                        onClick={() => resetSubAdminForm(subAdminFormMode)}
                         className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                       >
                         Cancel
@@ -2603,7 +2897,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                       type="submit"
                       className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
                     >
-                      {editingSubAdmin ? 'Save Admin' : 'Create Admin'}
+                      {editingSubAdmin
+                        ? 'Save Admin'
+                        : subAdminFormMode === 'new_org'
+                          ? 'Create Admin Organization'
+                          : 'Promote to Admin'}
                     </button>
                   </div>
                 </form>
@@ -2612,7 +2910,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                   <h2 className="text-base font-semibold text-slate-900">
-                    Delegated Admins ({subAdmins.length})
+                    Delegated Admins &amp; Organizations ({subAdmins.length})
                   </h2>
                 </div>
                 {subAdmins.length === 0 ? (
@@ -2624,10 +2922,10 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                         <tr>
-                          <th className="py-3 px-4 font-medium">Username</th>
-                          <th className="py-3 px-4 font-medium">Name</th>
-                          <th className="py-3 px-4 font-medium">Team Scope</th>
-                          <th className="py-3 px-4 font-medium">App Name</th>
+                          <th className="py-3 px-4 font-medium">Admin &amp; Contact</th>
+                          <th className="py-3 px-4 font-medium">Parent &amp; Branch Link</th>
+                          <th className="py-3 px-4 font-medium">App / Org Name</th>
+                          <th className="py-3 px-4 font-medium text-right">Org Size &amp; BV</th>
                           <th className="py-3 px-4 font-medium text-right">Actions</th>
                         </tr>
                       </thead>
@@ -2636,20 +2934,66 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                           const scopedRoot = sa.scopedMemberId
                             ? memberMap.get(sa.scopedMemberId)
                             : null;
+                          const parentMember = scopedRoot?.uplineId
+                            ? memberMap.get(scopedRoot.uplineId)
+                            : null;
+                          const orgMemberCount = scopedRoot
+                            ? getDownlineMembers(members, scopedRoot.id).length + 1
+                            : members.length;
                           return (
                             <tr key={sa.id} className="hover:bg-slate-50">
-                              <td className="py-3 px-4 font-mono font-semibold text-emerald-700">
-                                {sa.username}
-                              </td>
-                              <td className="py-3 px-4 font-medium text-slate-900">
-                                {sa.displayName}
+                              <td className="py-3 px-4">
+                                <div className="font-mono font-semibold text-emerald-700">
+                                  {sa.username}
+                                </div>
+                                <div className="font-medium text-slate-900 mt-0.5">
+                                  {sa.displayName}
+                                </div>
+                                {scopedRoot && (
+                                  <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                    {scopedRoot.mobile}
+                                    {scopedRoot.place ? ` · ${scopedRoot.place}` : ''}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-slate-600">
-                                {scopedRoot
-                                  ? `${scopedRoot.memberCode} · ${scopedRoot.name}`
-                                  : 'Full Network'}
+                                {!scopedRoot ? (
+                                  <span>Full Network</span>
+                                ) : parentMember ? (
+                                  <div>
+                                    <span className="font-medium text-slate-800">
+                                      Under {parentMember.name}
+                                    </span>
+                                    <div className="text-[11px] text-slate-500">
+                                      Branch {scopedRoot.uplineBranch} · {parentMember.memberCode}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="font-medium text-slate-800">
+                                    Independent (Top Root)
+                                  </span>
+                                )}
                               </td>
-                              <td className="py-3 px-4 text-slate-700">{sa.appName}</td>
+                              <td className="py-3 px-4 text-slate-700">
+                                <div className="font-medium text-slate-900">{sa.appName}</div>
+                                {scopedRoot && (
+                                  <div className="text-[11px] text-slate-500">
+                                    {scopedRoot.teamName}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+                                <div className="font-semibold text-slate-900">
+                                  {orgMemberCount} member{orgMemberCount === 1 ? '' : 's'}
+                                </div>
+                                {scopedRoot && (
+                                  <div className="text-[11px] text-slate-500">
+                                    PBV {scopedRoot.personalBv.toLocaleString()} · B1{' '}
+                                    {scopedRoot.branch1TotalBv.toLocaleString()} · B2{' '}
+                                    {scopedRoot.branch2TotalBv.toLocaleString()}
+                                  </div>
+                                )}
+                              </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <button
                                   type="button"
@@ -2868,8 +3212,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
       <QuickBvModal
         open={quickBvOpen}
         members={scopedMembers}
-        initialMemberId={qbMemberId || rootMember?.id || scopedMembers[0]?.id || ''}
-        selfMemberId={rootMember?.id ?? null}
+        initialMemberId={qbMemberId || topTreeRootMember?.id || scopedMembers[0]?.id || ''}
+        selfMemberId={isSuperAdmin ? null : rootMember?.id ?? null}
         title="Add BV"
         onClose={() => setQuickBvOpen(false)}
         onSubmit={onAdminLogBvEntry}
@@ -2915,7 +3259,6 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   icon: <Menu className="w-4 h-4" />,
                   active:
                     mobileMenuOpen ||
-                    tab === 'mainid' ||
                     tab === 'purchases' ||
                     tab === 'catalog' ||
                     tab === 'admins' ||

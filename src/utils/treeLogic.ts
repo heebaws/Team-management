@@ -421,6 +421,19 @@ function matchesPhone(memberMobile: string, query: string): boolean {
   return normMember === normQuery;
 }
 
+function normalizeAlphabeticName(value: string): string {
+  const cleaned = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!cleaned || /\d/.test(cleaned) || cleaned.length < 4) return '';
+  return cleaned.replace(/(.)\1+/g, '$1');
+}
+
+function matchesNameVariant(memberName: string, query: string): boolean {
+  const qNorm = normalizeAlphabeticName(query);
+  const nameNorm = normalizeAlphabeticName(memberName);
+  if (!qNorm || !nameNorm) return false;
+  return nameNorm === qNorm;
+}
+
 export function verifyUserPassword(storedPassword: string, enteredPassword: string): boolean {
   if (!storedPassword || !enteredPassword) return false;
   if (enteredPassword === storedPassword) return true;
@@ -429,6 +442,38 @@ export function verifyUserPassword(storedPassword: string, enteredPassword: stri
     return normalized === DEFAULT_USER_PASSWORD;
   }
   return enteredPassword.trim() === storedPassword;
+}
+
+export function findSubAdminByIdentifier(
+  subAdmins: SubAdmin[],
+  members: Member[],
+  identifier: string
+): SubAdmin | null {
+  const q = identifier.trim().toLowerCase();
+  if (!q) return null;
+
+  const direct = subAdmins.find((sa) => sa.username.trim().toLowerCase() === q);
+  if (direct) return direct;
+
+  // Match linked member by Member ID, normalized Phone Number, full name, or doubled-letter name variant
+  const matchedMember = members.find(
+    (m) =>
+      m.memberCode.toLowerCase() === q ||
+      m.mobile.toLowerCase() === q ||
+      matchesPhone(m.mobile, q) ||
+      m.name.trim().toLowerCase() === q ||
+      matchesNameVariant(m.name, q)
+  );
+  if (!matchedMember) return null;
+
+  return (
+    subAdmins.find(
+      (sa) =>
+        sa.scopedMemberId === matchedMember.id ||
+        sa.username.trim().toLowerCase() === matchedMember.memberCode.toLowerCase() ||
+        sa.username.trim().toLowerCase() === matchedMember.id.toLowerCase()
+    ) ?? null
+  );
 }
 
 export function findMemberForLogin(
@@ -442,13 +487,14 @@ export function findMemberForLogin(
 
   const pool = excludeRootId ? members.filter((m) => m.id !== excludeRootId) : members;
 
-  // Priority 1: Member ID or Phone Number or exact full name
+  // Priority 1: Member ID or Phone Number or exact full name (or spelling variant)
   const exactMatches = pool.filter(
     (m) =>
       m.memberCode.toLowerCase() === q ||
       m.mobile.toLowerCase() === q ||
       matchesPhone(m.mobile, q) ||
-      m.name.trim().toLowerCase() === q
+      m.name.trim().toLowerCase() === q ||
+      matchesNameVariant(m.name, q)
   );
   const exactAuthed = exactMatches.find((m) => verifyUserPassword(m.pinCode, password));
   if (exactAuthed) return exactAuthed;
@@ -456,7 +502,7 @@ export function findMemberForLogin(
   // Priority 2: first name match (case-insensitive)
   const firstNameMatches = pool.filter((m) => {
     const firstName = m.name.trim().split(/\s+/)[0]?.toLowerCase() || '';
-    return firstName === q;
+    return firstName === q || matchesNameVariant(firstName, q);
   });
   return firstNameMatches.find((m) => verifyUserPassword(m.pinCode, password)) ?? null;
 }
@@ -509,7 +555,9 @@ export function hasMemberIdentifierMatch(
       m.mobile.toLowerCase() === q ||
       matchesPhone(m.mobile, q) ||
       m.name.trim().toLowerCase() === q ||
-      firstName === q
+      matchesNameVariant(m.name, q) ||
+      firstName === q ||
+      matchesNameVariant(firstName, q)
     );
   });
 }

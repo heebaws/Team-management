@@ -102,8 +102,7 @@ export function MemberFormModal({
       setInitialBranch1Bv('');
       setInitialBranch2Bv('');
     } else {
-      const nextNum = availableUplines.length + 101;
-      setMemberCode(`HB-${String(nextNum).padStart(3, '0')}`);
+      setMemberCode('');
       setName('');
       setMobile('');
       setPlace('');
@@ -240,7 +239,7 @@ export function MemberFormModal({
                 value={memberCode}
                 onChange={(e) => setMemberCode(e.target.value)}
                 disabled={Boolean(editingMember)}
-                placeholder="HB-017"
+                placeholder="Enter ID Number"
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg disabled:bg-slate-100"
                 required
               />
@@ -308,7 +307,7 @@ export function MemberFormModal({
                 type="text"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="9847001099"
+                placeholder="Enter mobile number"
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                 required
               />
