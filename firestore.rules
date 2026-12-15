@@ -52,7 +52,7 @@ service cloud.firestore {
           'rankLevel', 'rankName', 'remarks', 'pinCode', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'memberCode', 'name', 'mobile', 'teamName',
+          'id', 'memberCode', 'name', 'mobile', 'teamName', 'place',
           'uplineId', 'uplineBranch', 'ancestorIds', 'ancestorUids', 'ownerUid',
           'personalBv', 'branch1TotalBv', 'branch2TotalBv',
           'branch1ActiveBv', 'branch2ActiveBv', 'totalPaidIncome',
@@ -63,6 +63,7 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.mobile is string && data.mobile.size() >= 5 && data.mobile.size() <= 24 &&
         data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 80 &&
+        (!('place' in data) || (data.place is string && data.place.size() <= 120)) &&
         (data.uplineId == null || isValidId(data.uplineId)) &&
         (data.uplineBranch == 1 || data.uplineBranch == 2) &&
         data.ancestorIds is list && data.ancestorIds.size() <= 50 &&
@@ -145,7 +146,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
         data.category in ['Announcement', 'Poster', 'Payout', 'Rank'] &&
-        data.posterUrl is string && data.posterUrl.size() <= 500 &&
+        data.posterUrl is string && data.posterUrl.size() <= 200000 &&
         data.pinned is bool &&
         data.createdAt is string && data.createdAt.size() <= 40 &&
         data.updatedAt is string && data.updatedAt.size() <= 40;

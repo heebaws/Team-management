@@ -42,6 +42,7 @@ export function exportMembersDirectoryPdf(
     'Member ID',
     'Full Name',
     'Mobile',
+    'Place',
     'Team Name',
     'Upline',
     'Branch',
@@ -62,6 +63,7 @@ export function exportMembersDirectoryPdf(
         m.memberCode,
         m.name,
         m.mobile,
+        m.place || '—',
         m.teamName,
         upline,
         `B${m.uplineBranch}`,
@@ -106,7 +108,7 @@ export function exportMemberProfilePdf(
   doc.setFontSize(10);
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `ID: ${member.memberCode} · Mobile: ${member.mobile} · Team: ${member.teamName} · Rank: ${member.rankName}`,
+    `ID: ${member.memberCode} · Mobile: ${member.mobile}${member.place ? ` · Place: ${member.place}` : ''} · Team: ${member.teamName} · Rank: ${member.rankName}`,
     40,
     62
   );

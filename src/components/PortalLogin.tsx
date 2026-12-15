@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Palette, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
 interface PortalLoginProps {
   appName?: string;
   authStatus: AuthServerStatus;
   cloudError: string | null;
+  refreshing?: boolean;
+  onRefresh?: () => Promise<void>;
   onClaimAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onLogin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenThemeEditor: () => void;
@@ -15,6 +17,8 @@ export function PortalLogin({
   appName = 'Heebaws',
   authStatus,
   cloudError,
+  refreshing = false,
+  onRefresh,
   onClaimAdmin,
   onLogin,
   onOpenThemeEditor,
@@ -86,10 +90,22 @@ export function PortalLogin({
               {brandTitle}
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <span className="hidden sm:inline text-xs font-medium text-slate-500">
               Team Business Manager
             </span>
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={() => void onRefresh()}
+                disabled={refreshing}
+                aria-label="Refresh workspace data"
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 rounded-lg flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{refreshing ? 'Refreshing' : 'Refresh'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenThemeEditor}
@@ -265,7 +281,7 @@ export function PortalLogin({
                     Sign In
                   </h2>
                   <p className="mt-1 text-sm text-slate-600">
-                    Enter your Admin username or Leader first name / ID and password.
+                    Enter your ID Number or Phone Number (or Admin username) and password.
                   </p>
                 </div>
 
@@ -274,14 +290,14 @@ export function PortalLogin({
                     htmlFor="login-username"
                     className="block text-xs font-medium text-slate-700 mb-1.5"
                   >
-                    Username, First Name, or Member ID
+                    ID Number, Phone Number, or Admin Username
                   </label>
                   <input
                     id="login-username"
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="e.g. heebaws, amina, faisal, or HB-002"
+                    placeholder="e.g. HB-002, 9847001002, or heebaws"
                     autoComplete="username"
                     autoCapitalize="none"
                     autoCorrect="off"
@@ -337,16 +353,14 @@ export function PortalLogin({
                     </span>
                   </p>
                   <p>
-                    <span className="font-semibold text-slate-700">Leaders &amp; Members:</span> first name (e.g.{' '}
-                    <span className="font-medium text-slate-700">amina</span>,{' '}
-                    <span className="font-medium text-slate-700">faisal</span>,{' '}
-                    <span className="font-medium text-slate-700">neha</span>) or Member ID (
-                    <span className="font-mono text-slate-700">HB-002</span>) · Default password:{' '}
-                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM 2015</span>
+                    <span className="font-semibold text-slate-700">Leaders &amp; Members:</span> ID Number (
+                    <span className="font-mono text-slate-700">HB-002</span>) or Phone Number (
+                    <span className="font-mono text-slate-700">9847001002</span>) · Default password:{' '}
+                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM2015</span>
                   </p>
                   <p>
                     <span className="font-semibold text-slate-700">Delegated Admins:</span> assigned username · Default password:{' '}
-                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM 2015</span>
+                    <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">BTEAM2015</span>
                   </p>
                 </div>
 

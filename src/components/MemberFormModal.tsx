@@ -6,6 +6,7 @@ import {
   EyeOff,
   GitBranch,
   KeyRound,
+  MapPin,
   Pencil,
   UserPlus,
   X,
@@ -26,6 +27,7 @@ interface MemberFormModalProps {
     memberCode: string;
     name: string;
     mobile: string;
+    place?: string;
     teamName: string;
     uplineId: string;
     uplineBranch: BranchNumber;
@@ -40,6 +42,7 @@ interface MemberFormModalProps {
     updates: {
       name: string;
       mobile: string;
+      place?: string;
       teamName: string;
       uplineId: string | null;
       uplineBranch: BranchNumber;
@@ -66,6 +69,7 @@ export function MemberFormModal({
   const [memberCode, setMemberCode] = useState('');
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [place, setPlace] = useState('');
   const [teamName, setTeamName] = useState('');
   const [uplineId, setUplineId] = useState(defaultUplineId);
   const [uplineBranch, setUplineBranch] = useState<BranchNumber>(defaultBranch);
@@ -87,6 +91,7 @@ export function MemberFormModal({
       setMemberCode(editingMember.memberCode);
       setName(editingMember.name);
       setMobile(editingMember.mobile);
+      setPlace(editingMember.place ?? '');
       setTeamName(editingMember.teamName);
       setUplineId(editingMember.uplineId ?? '');
       setUplineBranch(editingMember.uplineBranch);
@@ -101,6 +106,7 @@ export function MemberFormModal({
       setMemberCode(`HB-${String(nextNum).padStart(3, '0')}`);
       setName('');
       setMobile('');
+      setPlace('');
       const defaultParent = availableUplines.find((m) => m.id === defaultUplineId);
       setTeamName(defaultParent?.teamName ?? '');
       setUplineId(defaultUplineId);
@@ -132,6 +138,7 @@ export function MemberFormModal({
         const res = await onSubmitEdit(editingMember.id, {
           name,
           mobile,
+          place,
           teamName,
           uplineId: editingMember.uplineId === null ? null : uplineId || null,
           uplineBranch,
@@ -150,6 +157,7 @@ export function MemberFormModal({
           memberCode,
           name,
           mobile,
+          place,
           teamName,
           uplineId,
           uplineBranch,
@@ -308,21 +316,40 @@ export function MemberFormModal({
 
             <div>
               <label
-                htmlFor="member-form-team"
-                className="block text-xs font-medium text-slate-700 mb-1"
+                htmlFor="member-form-place"
+                className="text-xs font-medium text-slate-700 mb-1 flex items-center gap-1"
               >
-                Team Name
+                <MapPin className="w-3 h-3 text-slate-500" />
+                Place / Location
               </label>
               <input
-                id="member-form-team"
+                id="member-form-place"
                 type="text"
-                value={teamName}
-                onChange={(e) => setTeamName(e.target.value)}
-                placeholder="e.g. Malabar Titans"
+                maxLength={120}
+                value={place}
+                onChange={(e) => setPlace(e.target.value)}
+                placeholder="e.g. Kozhikode, Kochi"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                required
               />
             </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="member-form-team"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Team Name
+            </label>
+            <input
+              id="member-form-team"
+              type="text"
+              value={teamName}
+              onChange={(e) => setTeamName(e.target.value)}
+              placeholder="e.g. Malabar Titans"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              required
+            />
           </div>
 
           {(!editingMember || editingMember.uplineId !== null) && (

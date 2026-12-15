@@ -17,6 +17,7 @@ import {
   Plus,
   PlusCircle,
   Receipt,
+  RefreshCw,
   Search,
   ShieldCheck,
   Tag,
@@ -78,6 +79,8 @@ interface AdminWorkspaceProps {
   subAdmins: SubAdmin[];
   cloudEmpty: boolean;
   loadingCloud: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => Promise<void>;
   onSeedCloud: () => Promise<void>;
   onConnectCloud: () => Promise<void>;
   onChangeAdminPassword: (
@@ -115,6 +118,7 @@ interface AdminWorkspaceProps {
     memberCode: string;
     name: string;
     mobile: string;
+    place?: string;
     teamName: string;
     uplineId: string;
     uplineBranch: BranchNumber;
@@ -129,6 +133,7 @@ interface AdminWorkspaceProps {
     updates: {
       name: string;
       mobile: string;
+      place?: string;
       teamName: string;
       uplineId: string | null;
       uplineBranch: BranchNumber;
@@ -198,6 +203,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     subAdmins,
     cloudEmpty,
     loadingCloud,
+    refreshing = false,
+    onRefresh,
     onSeedCloud,
     onConnectCloud,
     onChangeAdminPassword,
@@ -889,6 +896,18 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={() => void onRefresh()}
+                disabled={refreshing}
+                aria-label="Refresh workspace data"
+                className="px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{refreshing ? 'Refreshing' : 'Refresh'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenThemeEditor}
@@ -1500,7 +1519,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                         setSearchQuery(e.target.value);
                         setPage(1);
                       }}
-                      placeholder="Search by Name, Member ID, Mobile, Team Name, or Rank..."
+                      placeholder="Search by Name, Member ID, Mobile, Place, Team Name, or Rank..."
                       className="w-full pl-10 pr-4 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
                     />
                   </div>
@@ -1750,9 +1769,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                   </button>
                                   <div className="text-slate-500 font-mono tabular-nums">
                                     {m.mobile}
+                                    {m.place ? ` · ${m.place}` : ''}
                                   </div>
                                 </td>
-                                <td className="py-3 px-4 text-slate-700">{m.teamName}</td>
+                                <td className="py-3 px-4 text-slate-700">
+                                  <div>{m.teamName}</div>
+                                  {m.place && (
+                                    <div className="text-[11px] text-slate-500">{m.place}</div>
+                                  )}
+                                </td>
                                 <td className="py-3 px-4 text-slate-600">
                                   {upline ? (
                                     <span>
@@ -2512,7 +2537,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                       htmlFor="subadmin-password"
                       className="block text-xs font-medium text-slate-700 mb-1"
                     >
-                      {editingSubAdmin ? 'Reset Password (optional)' : 'Password (default BTEAM 2015)'}
+                      {editingSubAdmin ? 'Reset Password (optional)' : 'Password (default BTEAM2015)'}
                     </label>
                     <input
                       id="subadmin-password"

@@ -40,6 +40,8 @@ function AppShell() {
         appName={store.data.settings.appName || 'Heebaws'}
         authStatus={store.authStatus}
         cloudError={store.cloudError}
+        refreshing={store.refreshing}
+        onRefresh={store.refreshWorkspace}
         onClaimAdmin={store.claimAdminAccount}
         onLogin={store.loginWithCredentials}
         onOpenThemeEditor={openThemeEditor}
@@ -60,6 +62,8 @@ function AppShell() {
         subAdmins={store.data.subAdmins}
         cloudEmpty={store.cloudEmpty}
         loadingCloud={store.loadingCloud}
+        refreshing={store.refreshing}
+        onRefresh={store.refreshWorkspace}
         onSeedCloud={store.seedCloudWorkspace}
         onConnectCloud={store.signInAdminWithGoogle}
         onChangeAdminPassword={store.changeAdminPassword}
@@ -96,6 +100,8 @@ function AppShell() {
         notices={store.data.notices}
         settings={store.data.settings}
         subAdmins={store.data.subAdmins}
+        refreshing={store.refreshing}
+        onRefresh={store.refreshWorkspace}
         onLogout={store.logout}
         onOpenThemeEditor={openThemeEditor}
         onChangePassword={(currentPassword, newPassword) =>

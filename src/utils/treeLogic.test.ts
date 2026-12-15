@@ -137,6 +137,22 @@ test('downline discovery, cycle guard, and search/pagination work cleanly', () =
   });
   assert.equal(searchRes.totalMatched, 1);
   assert.equal(searchRes.items[0].id, 'hb-002');
+
+  const placeList = [
+    makeMember({ id: 'p1', memberCode: 'HB-010', name: 'Riya', place: 'Kozhikode' }),
+    makeMember({ id: 'p2', memberCode: 'HB-011', name: 'Nithin', place: 'Thrissur' }),
+  ];
+  const placeRes = filterAndPaginateMembers(placeList, {
+    searchQuery: 'kozhikode',
+    rankFilter: 'all',
+    branchFilter: 'all',
+    sortField: 'memberCode',
+    sortDir: 'asc',
+    page: 1,
+    pageSize: 20,
+  });
+  assert.equal(placeRes.totalMatched, 1);
+  assert.equal(placeRes.items[0].id, 'p1');
 });
 
 test('Main ID self-purchases credit personalBv only and do not count toward Branch 1 or Branch 2 BV', () => {
@@ -295,8 +311,8 @@ test('computeInitialMemberBvAndRank initializes optional Main/B1/B2 BVs and rank
   assert.equal(init.rankName, 'Rank 2 — Silver');
 });
 
-test('sub-admin scoping, default password BTEAM 2015, and custom appName resolution work accurately', () => {
-  assert.equal(DEFAULT_USER_PASSWORD, 'BTEAM 2015');
+test('sub-admin scoping, default password BTEAM2015, and custom appName resolution work accurately', () => {
+  assert.equal(DEFAULT_USER_PASSWORD, 'BTEAM2015');
 
   const root = makeMember({ id: 'hb-001', uplineId: null });
   const b1 = makeMember({ id: 'hb-002', uplineId: 'hb-001', uplineBranch: 1 });
@@ -342,20 +358,24 @@ test('sub-admin scoping, default password BTEAM 2015, and custom appName resolut
   );
 });
 
-test('verifyUserPassword and isRootMemberIdentifier handle default BTEAM 2015 variations and root detection', () => {
-  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'BTEAM 2015'), true);
-  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'bteam 2015'), true);
-  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'Bteam 2015 '), true);
+test('verifyUserPassword, ID/phone login, and isRootMemberIdentifier handle BTEAM2015 and phone formatting', () => {
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'BTEAM2015'), true);
   assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'bteam2015'), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'BTEAM 2015'), true);
+  assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'Bteam 2015 '), true);
   assert.equal(verifyUserPassword(DEFAULT_USER_PASSWORD, 'password'), false);
   assert.equal(verifyUserPassword('MyPass99', 'MyPass99'), true);
   assert.equal(verifyUserPassword('MyPass99', 'mypass99'), false);
 
   const root = makeMember({ id: 'hb-001', memberCode: 'HB-001', name: 'Swabeeh VM (Main ID)', mobile: '9847001001', pinCode: DEFAULT_USER_PASSWORD });
   const amina = makeMember({ id: 'hb-002', memberCode: 'HB-002', name: 'Amina Rahman', mobile: '9847001002', pinCode: DEFAULT_USER_PASSWORD });
-  const members = [root, amina];
+  const faisal = makeMember({ id: 'hb-003', memberCode: 'HB-003', name: 'Faisal Kareem', mobile: '98470-01003', pinCode: DEFAULT_USER_PASSWORD });
+  const members = [root, amina, faisal];
 
-  assert.equal(findMemberForLogin(members, 'amina', 'bteam 2015', 'hb-001')?.id, 'hb-002');
+  assert.equal(findMemberForLogin(members, 'HB-002', 'BTEAM2015', 'hb-001')?.id, 'hb-002');
+  assert.equal(findMemberForLogin(members, '9847001002', 'BTEAM2015', 'hb-001')?.id, 'hb-002');
+  assert.equal(findMemberForLogin(members, '98470 01003', 'bteam2015', 'hb-001')?.id, 'hb-003');
+  assert.equal(findMemberForLogin(members, 'amina', 'BTEAM2015', 'hb-001')?.id, 'hb-002');
   assert.equal(isRootMemberIdentifier(members, 'swabeeh', 'hb-001'), true);
   assert.equal(isRootMemberIdentifier(members, 'HB-001', 'hb-001'), true);
   assert.equal(isRootMemberIdentifier(members, 'amina', 'hb-001'), false);

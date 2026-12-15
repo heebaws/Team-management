@@ -87,6 +87,7 @@ interface RawSeedMember {
   name: string;
   mobile: string;
   teamName: string;
+  place: string;
   uplineId: string | null;
   uplineBranch: 1 | 2;
   remarks: string;
@@ -95,22 +96,22 @@ interface RawSeedMember {
 }
 
 const RAW_MEMBERS: RawSeedMember[] = [
-  { id: 'hb-001', memberCode: 'HB-001', name: 'Swabeeh VM (Main ID)', mobile: '9847001001', teamName: 'Heebaws Core', uplineId: null, uplineBranch: 1, remarks: 'Founder Main Top ID', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-01T08:00:00.000Z' },
-  { id: 'hb-002', memberCode: 'HB-002', name: 'Amina Rahman', mobile: '9847001002', teamName: 'Malabar Titans', uplineId: 'hb-001', uplineBranch: 1, remarks: 'Branch 1 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-04T09:00:00.000Z' },
-  { id: 'hb-003', memberCode: 'HB-003', name: 'Faisal Kareem', mobile: '9847001003', teamName: 'Cochin Pioneers', uplineId: 'hb-001', uplineBranch: 2, remarks: 'Branch 2 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-05T10:00:00.000Z' },
-  { id: 'hb-004', memberCode: 'HB-004', name: 'Neha Nair', mobile: '9847001004', teamName: 'Malabar Titans', uplineId: 'hb-002', uplineBranch: 1, remarks: 'Consistent retail builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-10T11:00:00.000Z' },
-  { id: 'hb-005', memberCode: 'HB-005', name: 'Roshan Mathew', mobile: '9847001005', teamName: 'Malabar Titans', uplineId: 'hb-002', uplineBranch: 2, remarks: 'Strong Branch 2 recruiter', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-12T11:30:00.000Z' },
-  { id: 'hb-006', memberCode: 'HB-006', name: 'Safiya Ashraf', mobile: '9847001006', teamName: 'Cochin Pioneers', uplineId: 'hb-003', uplineBranch: 1, remarks: 'Branch 1 coordinator', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-15T12:00:00.000Z' },
-  { id: 'hb-007', memberCode: 'HB-007', name: 'Arjun Menon', mobile: '9847001007', teamName: 'Cochin Pioneers', uplineId: 'hb-003', uplineBranch: 2, remarks: 'Expanding Trivandrum cluster', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-18T14:00:00.000Z' },
-  { id: 'hb-008', memberCode: 'HB-008', name: 'Zainab Latheef', mobile: '9847001008', teamName: 'Calicut Achievers', uplineId: 'hb-004', uplineBranch: 1, remarks: 'Top team builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-01T09:30:00.000Z' },
-  { id: 'hb-009', memberCode: 'HB-009', name: 'Deepak Varghese', mobile: '9847001009', teamName: 'Calicut Achievers', uplineId: 'hb-004', uplineBranch: 2, remarks: 'Active weekly BV contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-03T10:15:00.000Z' },
-  { id: 'hb-010', memberCode: 'HB-010', name: 'Hiba Rasheed', mobile: '9847001010', teamName: 'Malabar Titans', uplineId: 'hb-005', uplineBranch: 1, remarks: 'Branch 1 champion', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-08T15:00:00.000Z' },
-  { id: 'hb-011', memberCode: 'HB-011', name: 'Kiran Thomas', mobile: '9847001011', teamName: 'Malabar Titans', uplineId: 'hb-005', uplineBranch: 2, remarks: 'New distributor onboarding', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-12T16:20:00.000Z' },
-  { id: 'hb-012', memberCode: 'HB-012', name: 'Meera Krishnan', mobile: '9847001012', teamName: 'Cochin Pioneers', uplineId: 'hb-006', uplineBranch: 1, remarks: 'Fast-start qualifier', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-19T11:10:00.000Z' },
-  { id: 'hb-013', memberCode: 'HB-013', name: 'Salman Farooq', mobile: '9847001013', teamName: 'Cochin Pioneers', uplineId: 'hb-006', uplineBranch: 2, remarks: 'Monthly repeat BV member', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-24T13:45:00.000Z' },
-  { id: 'hb-014', memberCode: 'HB-014', name: 'Ananya Sreedhar', mobile: '9847001014', teamName: 'Trivandrum Wave', uplineId: 'hb-007', uplineBranch: 1, remarks: 'Leading south zone team', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-02T09:00:00.000Z' },
-  { id: 'hb-015', memberCode: 'HB-015', name: 'Imran Siddiq', mobile: '9847001015', teamName: 'Trivandrum Wave', uplineId: 'hb-007', uplineBranch: 2, remarks: 'Joined under Arjun Branch 2', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-10T10:30:00.000Z' },
-  { id: 'hb-016', memberCode: 'HB-016', name: 'Lakshmi Pradeep', mobile: '9847001016', teamName: 'Calicut Achievers', uplineId: 'hb-008', uplineBranch: 1, remarks: 'Branch 1 contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-18T14:20:00.000Z' },
+  { id: 'hb-001', memberCode: 'HB-001', name: 'Swabeeh VM (Main ID)', mobile: '9847001001', teamName: 'Heebaws Core', place: 'Kozhikode', uplineId: null, uplineBranch: 1, remarks: 'Founder Main Top ID', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-01T08:00:00.000Z' },
+  { id: 'hb-002', memberCode: 'HB-002', name: 'Amina Rahman', mobile: '9847001002', teamName: 'Malabar Titans', place: 'Malappuram', uplineId: 'hb-001', uplineBranch: 1, remarks: 'Branch 1 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-04T09:00:00.000Z' },
+  { id: 'hb-003', memberCode: 'HB-003', name: 'Faisal Kareem', mobile: '9847001003', teamName: 'Cochin Pioneers', place: 'Kochi', uplineId: 'hb-001', uplineBranch: 2, remarks: 'Branch 2 anchor leader', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-05T10:00:00.000Z' },
+  { id: 'hb-004', memberCode: 'HB-004', name: 'Neha Nair', mobile: '9847001004', teamName: 'Malabar Titans', place: 'Kozhikode', uplineId: 'hb-002', uplineBranch: 1, remarks: 'Consistent retail builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-10T11:00:00.000Z' },
+  { id: 'hb-005', memberCode: 'HB-005', name: 'Roshan Mathew', mobile: '9847001005', teamName: 'Malabar Titans', place: 'Thrissur', uplineId: 'hb-002', uplineBranch: 2, remarks: 'Strong Branch 2 recruiter', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-12T11:30:00.000Z' },
+  { id: 'hb-006', memberCode: 'HB-006', name: 'Safiya Ashraf', mobile: '9847001006', teamName: 'Cochin Pioneers', place: 'Ernakulam', uplineId: 'hb-003', uplineBranch: 1, remarks: 'Branch 1 coordinator', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-15T12:00:00.000Z' },
+  { id: 'hb-007', memberCode: 'HB-007', name: 'Arjun Menon', mobile: '9847001007', teamName: 'Cochin Pioneers', place: 'Trivandrum', uplineId: 'hb-003', uplineBranch: 2, remarks: 'Expanding Trivandrum cluster', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-09-18T14:00:00.000Z' },
+  { id: 'hb-008', memberCode: 'HB-008', name: 'Zainab Latheef', mobile: '9847001008', teamName: 'Calicut Achievers', place: 'Kozhikode', uplineId: 'hb-004', uplineBranch: 1, remarks: 'Top team builder', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-01T09:30:00.000Z' },
+  { id: 'hb-009', memberCode: 'HB-009', name: 'Deepak Varghese', mobile: '9847001009', teamName: 'Calicut Achievers', place: 'Kannur', uplineId: 'hb-004', uplineBranch: 2, remarks: 'Active weekly BV contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-03T10:15:00.000Z' },
+  { id: 'hb-010', memberCode: 'HB-010', name: 'Hiba Rasheed', mobile: '9847001010', teamName: 'Malabar Titans', place: 'Tirur', uplineId: 'hb-005', uplineBranch: 1, remarks: 'Branch 1 champion', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-08T15:00:00.000Z' },
+  { id: 'hb-011', memberCode: 'HB-011', name: 'Kiran Thomas', mobile: '9847001011', teamName: 'Malabar Titans', place: 'Palakkad', uplineId: 'hb-005', uplineBranch: 2, remarks: 'New distributor onboarding', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-12T16:20:00.000Z' },
+  { id: 'hb-012', memberCode: 'HB-012', name: 'Meera Krishnan', mobile: '9847001012', teamName: 'Cochin Pioneers', place: 'Aluva', uplineId: 'hb-006', uplineBranch: 1, remarks: 'Fast-start qualifier', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-19T11:10:00.000Z' },
+  { id: 'hb-013', memberCode: 'HB-013', name: 'Salman Farooq', mobile: '9847001013', teamName: 'Cochin Pioneers', place: 'Kottayam', uplineId: 'hb-006', uplineBranch: 2, remarks: 'Monthly repeat BV member', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-10-24T13:45:00.000Z' },
+  { id: 'hb-014', memberCode: 'HB-014', name: 'Ananya Sreedhar', mobile: '9847001014', teamName: 'Trivandrum Wave', place: 'Trivandrum', uplineId: 'hb-007', uplineBranch: 1, remarks: 'Leading south zone team', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-02T09:00:00.000Z' },
+  { id: 'hb-015', memberCode: 'HB-015', name: 'Imran Siddiq', mobile: '9847001015', teamName: 'Trivandrum Wave', place: 'Kollam', uplineId: 'hb-007', uplineBranch: 2, remarks: 'Joined under Arjun Branch 2', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-10T10:30:00.000Z' },
+  { id: 'hb-016', memberCode: 'HB-016', name: 'Lakshmi Pradeep', mobile: '9847001016', teamName: 'Calicut Achievers', place: 'Vadakara', uplineId: 'hb-008', uplineBranch: 1, remarks: 'Branch 1 contributor', pinCode: DEFAULT_USER_PASSWORD, createdAt: '2026-11-18T14:20:00.000Z' },
 ];
 
 export function createStarterDataset(): {
@@ -132,6 +133,7 @@ export function createStarterDataset(): {
       name: raw.name,
       mobile: raw.mobile,
       teamName: raw.teamName,
+      place: raw.place,
       uplineId: raw.uplineId,
       uplineBranch: raw.uplineBranch,
       ancestorIds: chain.ancestorIds,

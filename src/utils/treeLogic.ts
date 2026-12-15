@@ -11,7 +11,7 @@ import type {
 } from '../types/business';
 
 export const DEFAULT_PAYOUT_RATE = 0.125;
-export const DEFAULT_USER_PASSWORD = 'BTEAM 2015';
+export const DEFAULT_USER_PASSWORD = 'BTEAM2015';
 
 export function getBvTargetLabel(creditTarget?: BvCreditTarget): string {
   if (creditTarget === 'branch1') return 'Branch 1';
@@ -351,6 +351,7 @@ export function filterAndPaginateMembers(
         m.memberCode,
         m.mobile,
         m.teamName,
+        m.place || '',
         m.rankName,
       ]
         .join(' ')
@@ -409,12 +410,23 @@ export function filterAndPaginateMembers(
   };
 }
 
+function normalizePhoneValue(value: string): string {
+  return value.replace(/[\s()-]+/g, '').toLowerCase();
+}
+
+function matchesPhone(memberMobile: string, query: string): boolean {
+  const normMember = normalizePhoneValue(memberMobile);
+  const normQuery = normalizePhoneValue(query);
+  if (!normQuery || !/\d/.test(normQuery)) return false;
+  return normMember === normQuery;
+}
+
 export function verifyUserPassword(storedPassword: string, enteredPassword: string): boolean {
   if (!storedPassword || !enteredPassword) return false;
   if (enteredPassword === storedPassword) return true;
   if (storedPassword === DEFAULT_USER_PASSWORD) {
-    const normalized = enteredPassword.trim().toUpperCase().replace(/\s+/g, ' ');
-    return normalized === DEFAULT_USER_PASSWORD || normalized === 'BTEAM2015';
+    const normalized = enteredPassword.trim().toUpperCase().replace(/\s+/g, '');
+    return normalized === DEFAULT_USER_PASSWORD;
   }
   return enteredPassword.trim() === storedPassword;
 }
@@ -430,11 +442,12 @@ export function findMemberForLogin(
 
   const pool = excludeRootId ? members.filter((m) => m.id !== excludeRootId) : members;
 
-  // Priority 1: exact Member ID or mobile or full name
+  // Priority 1: Member ID or Phone Number or exact full name
   const exactMatches = pool.filter(
     (m) =>
       m.memberCode.toLowerCase() === q ||
       m.mobile.toLowerCase() === q ||
+      matchesPhone(m.mobile, q) ||
       m.name.trim().toLowerCase() === q
   );
   const exactAuthed = exactMatches.find((m) => verifyUserPassword(m.pinCode, password));
@@ -462,6 +475,7 @@ export function isRootMemberIdentifier(
   return (
     root.memberCode.toLowerCase() === q ||
     root.mobile.toLowerCase() === q ||
+    matchesPhone(root.mobile, q) ||
     root.name.trim().toLowerCase() === q ||
     firstName === q
   );
@@ -493,6 +507,7 @@ export function hasMemberIdentifierMatch(
     return (
       m.memberCode.toLowerCase() === q ||
       m.mobile.toLowerCase() === q ||
+      matchesPhone(m.mobile, q) ||
       m.name.trim().toLowerCase() === q ||
       firstName === q
     );

@@ -100,17 +100,28 @@ function loadDemoWorkspace(): WorkspaceData {
       if (parsed && Array.isArray(parsed.members) && parsed.members.length > 0) {
         let changed = false;
         let nextMembers = parsed.members.map((m) => {
-          if (isLegacyStarterPin(m.id, m.pinCode) || m.pinCode === 'password') {
+          if (
+            isLegacyStarterPin(m.id, m.pinCode) ||
+            m.pinCode === 'password' ||
+            m.pinCode === 'BTEAM 2015'
+          ) {
             changed = true;
             return { ...m, pinCode: DEFAULT_USER_PASSWORD };
           }
           return m;
         });
         let nextRankRules = parsed.rankRules;
-        const nextSubAdmins = Array.isArray(parsed.subAdmins) ? parsed.subAdmins : [];
+        const rawSubAdmins = Array.isArray(parsed.subAdmins) ? parsed.subAdmins : [];
         if (!Array.isArray(parsed.subAdmins)) {
           changed = true;
         }
+        const nextSubAdmins = rawSubAdmins.map((sa) => {
+          if (sa.password === 'password' || sa.password === 'BTEAM 2015') {
+            changed = true;
+            return { ...sa, password: DEFAULT_USER_PASSWORD };
+          }
+          return sa;
+        });
         const nextSettings: BusinessSettings = parsed.settings?.appName
           ? parsed.settings
           : { ...(parsed.settings || DEFAULT_SETTINGS), appName: DEFAULT_SETTINGS.appName };
@@ -212,6 +223,7 @@ export function useBusinessStore() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudEmpty, setCloudEmpty] = useState(false);
 
@@ -330,7 +342,16 @@ export function useBusinessStore() {
         downlinePurchasesSnap.forEach((d) => purchaseMap.set(d.id, d.data() as Purchase));
       }
 
-      const members = Array.from(memberMap.values());
+      const members = Array.from(memberMap.values()).map((m) => {
+        if (
+          isLegacyStarterPin(m.id, m.pinCode) ||
+          m.pinCode === 'password' ||
+          m.pinCode === 'BTEAM 2015'
+        ) {
+          return { ...m, pinCode: DEFAULT_USER_PASSWORD };
+        }
+        return m;
+      });
       const products = productsSnap.docs.map((d) => d.data() as Product);
       const purchases = Array.from(purchaseMap.values()).sort((a, b) =>
         b.createdAt.localeCompare(a.createdAt)
@@ -420,7 +441,7 @@ export function useBusinessStore() {
     async (identifier: string, password: string): Promise<{ ok: boolean; error?: string }> => {
       const cleanUser = identifier.trim();
       if (!cleanUser || !password) {
-        return { ok: false, error: 'Enter your first name (or Member ID) and password.' };
+        return { ok: false, error: 'Enter your ID Number or Phone Number and password.' };
       }
 
       const localData = loadDemoWorkspace();
@@ -449,7 +470,7 @@ export function useBusinessStore() {
         return { ok: true };
       }
 
-      return { ok: false, error: 'Invalid member first name, ID, or password.' };
+      return { ok: false, error: 'Invalid ID Number, Phone Number, or password.' };
     },
     []
   );
@@ -458,7 +479,7 @@ export function useBusinessStore() {
     async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
       const cleanUser = username.trim();
       if (!cleanUser || !password) {
-        return { ok: false, error: 'Enter your username (or first name / Member ID) and password.' };
+        return { ok: false, error: 'Enter your ID Number, Phone Number, or Admin username and password.' };
       }
 
       const localData = loadDemoWorkspace();
@@ -774,6 +795,25 @@ export function useBusinessStore() {
     setData(starter);
   }, [session?.role]);
 
+  const refreshWorkspace = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refreshAuthStatus();
+      if (session?.mode === 'cloud' && firebaseUser) {
+        await loadCloudData(
+          firebaseUser,
+          session.role === 'super_admin',
+          session.memberId ?? null
+        );
+      } else {
+        const fresh = loadDemoWorkspace();
+        setData(fresh);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [firebaseUser, loadCloudData, refreshAuthStatus, session?.memberId, session?.mode, session?.role]);
+
   const commitWorkspace = useCallback(
     (updater: (prev: WorkspaceData) => WorkspaceData): WorkspaceData => {
       let nextState!: WorkspaceData;
@@ -796,6 +836,7 @@ export function useBusinessStore() {
       name: string;
       mobile: string;
       teamName: string;
+      place?: string;
       uplineId: string;
       uplineBranch: BranchNumber;
       remarks: string;
@@ -842,6 +883,7 @@ export function useBusinessStore() {
         name: input.name.trim(),
         mobile: input.mobile.trim(),
         teamName: input.teamName.trim() || upline.teamName,
+        place: (input.place || '').trim().slice(0, 120),
         uplineId: upline.id,
         uplineBranch: input.uplineBranch,
         ancestorIds: chain.ancestorIds,
@@ -892,6 +934,7 @@ export function useBusinessStore() {
         name: string;
         mobile: string;
         teamName: string;
+        place?: string;
         uplineId: string | null;
         uplineBranch: BranchNumber;
         remarks: string;
@@ -915,6 +958,7 @@ export function useBusinessStore() {
         name: updates.name.trim(),
         mobile: updates.mobile.trim(),
         teamName: updates.teamName.trim(),
+        place: updates.place !== undefined ? updates.place.trim().slice(0, 120) : (existing.place ?? ''),
         uplineId: updates.uplineId,
         uplineBranch: updates.uplineBranch,
         ancestorIds: chain.ancestorIds,
@@ -1378,6 +1422,7 @@ export function useBusinessStore() {
         name: string;
         mobile: string;
         teamName: string;
+        place?: string;
         uplineId: string | null;
         uplineBranch: BranchNumber;
         remarks: string;
@@ -1394,6 +1439,7 @@ export function useBusinessStore() {
         name: updates.name,
         mobile: updates.mobile,
         teamName: updates.teamName,
+        place: updates.place,
         uplineId: updates.uplineId,
         uplineBranch: updates.uplineBranch,
         remarks: updates.remarks,
@@ -1677,6 +1723,10 @@ export function useBusinessStore() {
       if (!input.title.trim() || !input.body.trim()) {
         return { ok: false, error: 'Notice title and message body are required.' };
       }
+      const cleanPosterUrl = input.posterUrl.trim();
+      if (cleanPosterUrl.length > 200000) {
+        return { ok: false, error: 'Poster image is too large. Please upload a smaller image.' };
+      }
       const now = new Date().toISOString();
       const existing = input.id ? data.notices.find((n) => n.id === input.id) : null;
       const notice: Notice = {
@@ -1684,7 +1734,7 @@ export function useBusinessStore() {
         title: input.title.trim(),
         body: input.body.trim(),
         category: input.category,
-        posterUrl: input.posterUrl.trim(),
+        posterUrl: cleanPosterUrl,
         pinned: input.pinned,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
@@ -1730,6 +1780,7 @@ export function useBusinessStore() {
     authStatus,
     authReady,
     loadingCloud,
+    refreshing,
     cloudError,
     cloudEmpty,
     claimAdminAccount,
@@ -1746,6 +1797,7 @@ export function useBusinessStore() {
     logout,
     seedCloudWorkspace,
     resetDemoData,
+    refreshWorkspace,
     addMember,
     updateMember,
     leaderUpdateMember,

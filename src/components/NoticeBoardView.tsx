@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Image as ImageIcon, Pencil, Plus, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image as ImageIcon, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import type { Notice, NoticeCategory } from '../types/business';
 
 interface NoticeBoardViewProps {
@@ -31,8 +31,72 @@ const POSTER_PRESETS = [
   },
 ];
 
+const MAX_POSTER_DATA_URL_LENGTH = 180000;
+
+async function compressImageFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (PNG, JPG, WebP, or GIF).');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read the selected image file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (rawDataUrl.length <= MAX_POSTER_DATA_URL_LENGTH && (file.type === 'image/gif' || file.type === 'image/svg+xml')) {
+    return rawDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const imageEl = new Image();
+    imageEl.onload = () => resolve(imageEl);
+    imageEl.onerror = () => reject(new Error('Could not decode this image file. Try a PNG or JPG image.'));
+    imageEl.src = rawDataUrl;
+  });
+
+  const maxDims = [1000, 800, 640];
+  const qualities = [0.85, 0.72, 0.58, 0.45];
+
+  for (const maxDim of maxDims) {
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image processing is unavailable in this browser.');
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    for (const quality of qualities) {
+      const compressed = canvas.toDataURL('image/jpeg', quality);
+      if (compressed.length <= MAX_POSTER_DATA_URL_LENGTH) {
+        return compressed;
+      }
+    }
+  }
+
+  throw new Error('Poster image is still too large after compression. Please choose a smaller image.');
+}
+
 function NoticePosterImage({ url, title }: { url: string; title: string }) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
 
   if (!url) return null;
 
@@ -71,9 +135,12 @@ export function NoticeBoardView({
   const [body, setBody] = useState('');
   const [category, setCategory] = useState<NoticeCategory>('Announcement');
   const [posterUrl, setPosterUrl] = useState('');
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const openCreate = () => {
     setEditing(null);
@@ -81,6 +148,7 @@ export function NoticeBoardView({
     setBody('');
     setCategory('Announcement');
     setPosterUrl('');
+    setUploadedFileName(null);
     setPinned(false);
     setError(null);
     setModalOpen(true);
@@ -92,9 +160,29 @@ export function NoticeBoardView({
     setBody(notice.body);
     setCategory(notice.category);
     setPosterUrl(notice.posterUrl);
+    setUploadedFileName(notice.posterUrl.startsWith('data:image/') ? 'Uploaded poster image' : null);
     setPinned(notice.pinned);
     setError(null);
     setModalOpen(true);
+  };
+
+  const handlePosterFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setUploadingFile(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      setPosterUrl(dataUrl);
+      setUploadedFileName(file.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not process poster image.');
+    } finally {
+      setUploadingFile(false);
+      if (e.target) {
+        e.target.value = '';
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -307,7 +395,10 @@ export function NoticeBoardView({
                     id="notice-poster-preset"
                     value={POSTER_PRESETS.some((p) => p.url === posterUrl) ? posterUrl : 'custom'}
                     onChange={(e) => {
-                      if (e.target.value !== 'custom') setPosterUrl(e.target.value);
+                      if (e.target.value !== 'custom') {
+                        setPosterUrl(e.target.value);
+                        setUploadedFileName(null);
+                      }
                     }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   >
@@ -316,26 +407,89 @@ export function NoticeBoardView({
                         {p.label}
                       </option>
                     ))}
-                    <option value="custom">Custom Image URL</option>
+                    <option value="custom">Uploaded File / Custom URL</option>
                   </select>
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="notice-poster-url"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Poster Image URL (optional)
-                </label>
-                <input
-                  id="notice-poster-url"
-                  type="text"
-                  value={posterUrl}
-                  onChange={(e) => setPosterUrl(e.target.value)}
-                  placeholder="Leave blank or paste image URL"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-800">
+                      Poster File Upload
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Upload a poster image from your phone or computer (PNG, JPG, WebP)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      id="notice-poster-file"
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePosterFileChange}
+                      className="sr-only"
+                    />
+                    <label
+                      htmlFor="notice-poster-file"
+                      className="cursor-pointer px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50 rounded-lg inline-flex items-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadingFile ? 'Processing...' : 'Choose Poster File'}
+                    </label>
+                    {posterUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosterUrl('');
+                          setUploadedFileName(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-white border border-red-200 hover:bg-red-50 rounded-lg"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {uploadedFileName && (
+                  <p className="text-xs text-emerald-700 font-medium truncate">
+                    Attached: {uploadedFileName}
+                  </p>
+                )}
+
+                {posterUrl && (
+                  <NoticePosterImage
+                    url={posterUrl}
+                    title={title || 'Poster preview'}
+                  />
+                )}
+
+                <div>
+                  <label
+                    htmlFor="notice-poster-url"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Or Paste Poster Image URL (optional)
+                  </label>
+                  <input
+                    id="notice-poster-url"
+                    type="text"
+                    value={posterUrl.startsWith('data:image/') ? '' : posterUrl}
+                    onChange={(e) => {
+                      setUploadedFileName(null);
+                      setPosterUrl(e.target.value);
+                    }}
+                    placeholder={
+                      posterUrl.startsWith('data:image/')
+                        ? 'Uploaded image file attached (paste URL here to replace)'
+                        : 'Leave blank or paste image URL'
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
               </div>
 
               <div>

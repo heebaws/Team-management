@@ -14,6 +14,7 @@ import {
   Plus,
   PlusCircle,
   Receipt,
+  RefreshCw,
   Search,
   TrendingUp,
   UserCheck,
@@ -57,6 +58,8 @@ interface MemberWorkspaceProps {
   notices: Notice[];
   settings: BusinessSettings;
   subAdmins: SubAdmin[];
+  refreshing?: boolean;
+  onRefresh?: () => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenThemeEditor: () => void;
   onChangePassword: (
@@ -82,6 +85,7 @@ interface MemberWorkspaceProps {
     memberCode: string;
     name: string;
     mobile: string;
+    place?: string;
     teamName: string;
     uplineId: string;
     uplineBranch: BranchNumber;
@@ -96,6 +100,7 @@ interface MemberWorkspaceProps {
     updates: {
       name: string;
       mobile: string;
+      place?: string;
       teamName: string;
       uplineId: string | null;
       uplineBranch: BranchNumber;
@@ -113,6 +118,8 @@ export function MemberWorkspace({
   notices,
   settings,
   subAdmins,
+  refreshing = false,
+  onRefresh,
   onLogout,
   onOpenThemeEditor,
   onChangePassword,
@@ -256,7 +263,7 @@ export function MemberWorkspace({
   const filteredDownline = downline.filter((m) => {
     const q = teamSearch.trim().toLowerCase();
     if (!q) return true;
-    return `${m.name} ${m.memberCode} ${m.mobile} ${m.teamName} ${m.rankName}`
+    return `${m.name} ${m.memberCode} ${m.mobile} ${m.place || ''} ${m.teamName} ${m.rankName}`
       .toLowerCase()
       .includes(q);
   });
@@ -533,6 +540,18 @@ export function MemberWorkspace({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={() => void onRefresh()}
+                disabled={refreshing}
+                aria-label="Refresh workspace data"
+                className="px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{refreshing ? 'Refreshing' : 'Refresh'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenThemeEditor}
@@ -807,7 +826,7 @@ export function MemberWorkspace({
                     aria-label="Search my team"
                     value={teamSearch}
                     onChange={(e) => setTeamSearch(e.target.value)}
-                    placeholder="Search downline by name, ID, mobile, team, or rank..."
+                    placeholder="Search downline by name, ID, mobile, place, team, or rank..."
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -909,7 +928,10 @@ export function MemberWorkspace({
                                 >
                                   {m.name}
                                 </button>
-                                <div className="text-slate-500 font-mono">{m.mobile}</div>
+                                <div className="text-slate-500 font-mono">
+                                  {m.mobile}
+                                  {m.place ? ` · ${m.place}` : ''}
+                                </div>
                               </td>
                               <td className="py-3 px-4">Branch {m.uplineBranch}</td>
                               <td className="py-3 px-4 font-medium">{m.rankName}</td>

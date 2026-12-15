@@ -8,6 +8,7 @@ export interface Member {
   name: string;
   mobile: string;
   teamName: string;
+  place?: string;
   uplineId: string | null;
   uplineBranch: BranchNumber;
   ancestorIds: string[];

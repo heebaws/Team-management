@@ -90,6 +90,7 @@ export function MemberProfileDrawer({
           <div className="min-w-0">
             <p className="text-xs font-mono text-emerald-700 tabular-nums">
               {member.memberCode} · {member.teamName}
+              {member.place ? ` · ${member.place}` : ''}
             </p>
             <h2 className="text-xl font-bold text-slate-900 mt-0.5 truncate">{member.name}</h2>
             <p className="text-xs text-slate-500 mt-1">
@@ -166,6 +167,12 @@ export function MemberProfileDrawer({
               )}
             </div>
             <div>
+              <p className="text-xs text-slate-500">Place / Location</p>
+              <p className="mt-1 text-sm text-slate-700">
+                {member.place || 'Not specified'}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
               <p className="text-xs text-slate-500">Remarks</p>
               <p className="mt-1 text-sm text-slate-700">
                 {member.remarks || 'No remarks recorded'}
@@ -177,10 +184,8 @@ export function MemberProfileDrawer({
                   <KeyRound className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span>
                     Login:{' '}
-                    <strong className="font-mono text-slate-900">
-                      {member.name.trim().split(/\s+/)[0]?.toLowerCase() || member.memberCode}
-                    </strong>{' '}
-                    or <strong className="font-mono text-slate-900">{member.memberCode}</strong>
+                    <strong className="font-mono text-slate-900">{member.memberCode}</strong>{' '}
+                    or <strong className="font-mono text-slate-900">{member.mobile}</strong>
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
