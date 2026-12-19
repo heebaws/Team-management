@@ -19,6 +19,37 @@ export function getBvTargetLabel(creditTarget?: BvCreditTarget): string {
   return 'Main ID (Personal)';
 }
 
+export function computeBranchVolumeSummary(
+  branch1ActiveBv: number,
+  branch2ActiveBv: number
+): {
+  b1ActiveBv: number;
+  b2ActiveBv: number;
+  matchedBv: number;
+  differenceBv: number;
+  carryForwardBranch1: number;
+  carryForwardBranch2: number;
+  strongerBranch: 1 | 2 | 0;
+} {
+  const b1ActiveBv = Math.max(0, branch1ActiveBv);
+  const b2ActiveBv = Math.max(0, branch2ActiveBv);
+  const matchedBv = Math.min(b1ActiveBv, b2ActiveBv);
+  const carryForwardBranch1 = Number((b1ActiveBv - matchedBv).toFixed(2));
+  const carryForwardBranch2 = Number((b2ActiveBv - matchedBv).toFixed(2));
+  const differenceBv = Number(Math.abs(b1ActiveBv - b2ActiveBv).toFixed(2));
+  const strongerBranch = b1ActiveBv > b2ActiveBv ? 1 : b2ActiveBv > b1ActiveBv ? 2 : 0;
+
+  return {
+    b1ActiveBv,
+    b2ActiveBv,
+    matchedBv,
+    differenceBv,
+    carryForwardBranch1,
+    carryForwardBranch2,
+    strongerBranch,
+  };
+}
+
 export function computePayoutPreview(
   branch1ActiveBv: number,
   branch2ActiveBv: number,
@@ -708,4 +739,364 @@ export function getLeaderVolumeSummary(
     confirmedTeamOrders: Math.max(0, confirmedTeamOrders),
   };
 }
+
+/**
+ * Instant type-to-search matcher for member pickers.
+ * Matches single letters or words anywhere in name, ID, mobile, place, team, or rank,
+ * ranking name prefix/substring matches above secondary field matches.
+ */
+export function filterMembersBySearch(
+  members: Member[],
+  query: string,
+  limit = 100
+): Member[] {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return members.slice(0, limit);
+  }
+
+  const scored: Array<{ member: Member; score: number }> = [];
+  for (const m of members) {
+    const name = m.name.toLowerCase();
+    const code = m.memberCode.toLowerCase();
+    const mobile = m.mobile.toLowerCase();
+    const place = (m.place || '').toLowerCase();
+    const team = m.teamName.toLowerCase();
+
+    let score = -1;
+    if (name.startsWith(q)) {
+      score = 0;
+    } else if (name.split(/\s+/).some((w) => w.startsWith(q))) {
+      score = 1;
+    } else if (name.includes(q)) {
+      score = 2;
+    } else if (code.startsWith(q)) {
+      score = 3;
+    } else if (code.includes(q)) {
+      score = 4;
+    } else if (mobile.includes(q)) {
+      score = 5;
+    } else if (place.includes(q)) {
+      score = 6;
+    } else if (team.includes(q)) {
+      score = 7;
+    }
+
+    if (score >= 0) {
+      scored.push({ member: m, score });
+    }
+  }
+
+  scored.sort((a, b) => a.score - b.score || a.member.name.localeCompare(b.member.name));
+  return scored.slice(0, limit).map((s) => s.member);
+}
+
+export interface InsertBetweenInput {
+  targetChildId: string;
+  newMember: Member;
+  childBranchOnNew: BranchNumber;
+  carrySubtreeBvToNewBranch?: boolean;
+  rankRules: RankRule[];
+  rankBasis: RankBasis;
+  nowIso: string;
+}
+
+/**
+ * Inserts a new member A between an existing child B and B's current upline U.
+ * - A sits under U on B's original uplineBranch.
+ * - B is re-parented under A on `childBranchOnNew`.
+ * - Rebuilds ancestorIds & ancestorUids for A, B, and every descendant of B.
+ * - Leaves U's existing BV totals untouched (no double-counting).
+ */
+export function insertMemberBetween(
+  members: Member[],
+  input: InsertBetweenInput
+): {
+  ok: boolean;
+  error?: string;
+  updatedMembers: Member[];
+  touchedIds: string[];
+  insertedMember?: Member;
+  movedChild?: Member;
+} {
+  const targetChild = members.find((m) => m.id === input.targetChildId);
+  if (!targetChild) {
+    return { ok: false, error: 'Target member not found.', updatedMembers: members, touchedIds: [] };
+  }
+  if (!targetChild.uplineId) {
+    return {
+      ok: false,
+      error: 'Cannot insert above a top-level root member with no upline.',
+      updatedMembers: members,
+      touchedIds: [],
+    };
+  }
+  const upperUpline = members.find((m) => m.id === targetChild.uplineId);
+  if (!upperUpline) {
+    return {
+      ok: false,
+      error: 'Current upline member could not be found.',
+      updatedMembers: members,
+      touchedIds: [],
+    };
+  }
+  if (
+    members.some(
+      (m) =>
+        m.id === input.newMember.id ||
+        m.memberCode.toLowerCase() === input.newMember.memberCode.toLowerCase()
+    )
+  ) {
+    return {
+      ok: false,
+      error: `Member ID "${input.newMember.memberCode}" already exists.`,
+      updatedMembers: members,
+      touchedIds: [],
+    };
+  }
+
+  const carryBv = Boolean(input.carrySubtreeBvToNewBranch);
+  const childTotalSubtreeBv = Math.max(
+    0,
+    Number((targetChild.personalBv + targetChild.branch1TotalBv + targetChild.branch2TotalBv).toFixed(2))
+  );
+  const childActiveSubtreeBv = Math.max(
+    0,
+    Number((targetChild.personalBv + targetChild.branch1ActiveBv + targetChild.branch2ActiveBv).toFixed(2))
+  );
+
+  const upperChain = buildAncestorChain(members, upperUpline.id);
+  const insertedBase: Member = {
+    ...input.newMember,
+    uplineId: upperUpline.id,
+    uplineBranch: targetChild.uplineBranch,
+    ancestorIds: upperChain.ancestorIds,
+    ancestorUids: upperChain.ancestorUids,
+    branch1TotalBv:
+      carryBv && input.childBranchOnNew === 1
+        ? Number((input.newMember.branch1TotalBv + childTotalSubtreeBv).toFixed(2))
+        : input.newMember.branch1TotalBv,
+    branch2TotalBv:
+      carryBv && input.childBranchOnNew === 2
+        ? Number((input.newMember.branch2TotalBv + childTotalSubtreeBv).toFixed(2))
+        : input.newMember.branch2TotalBv,
+    branch1ActiveBv:
+      carryBv && input.childBranchOnNew === 1
+        ? Number((input.newMember.branch1ActiveBv + childActiveSubtreeBv).toFixed(2))
+        : input.newMember.branch1ActiveBv,
+    branch2ActiveBv:
+      carryBv && input.childBranchOnNew === 2
+        ? Number((input.newMember.branch2ActiveBv + childActiveSubtreeBv).toFixed(2))
+        : input.newMember.branch2ActiveBv,
+    updatedAt: input.nowIso,
+  };
+  const insertedRank = computeRankForMember(insertedBase, input.rankRules, input.rankBasis);
+  const insertedMember: Member = {
+    ...insertedBase,
+    rankLevel: insertedRank.rankLevel,
+    rankName: insertedRank.rankName,
+  };
+
+  // Assemble working array with A added and B re-parented under A
+  const working: Member[] = members.map((m) =>
+    m.id === targetChild.id
+      ? {
+          ...m,
+          uplineId: insertedMember.id,
+          uplineBranch: input.childBranchOnNew,
+          updatedAt: input.nowIso,
+        }
+      : { ...m }
+  );
+  working.push(insertedMember);
+
+  // Recompute ancestor chains for B and all descendants of B (BFS avoids recursion limits)
+  const descendants = getDownlineMembers(working, insertedMember.id);
+  const touchedSet = new Set<string>([insertedMember.id, targetChild.id]);
+  for (const desc of descendants) {
+    touchedSet.add(desc.id);
+  }
+
+  const finalMembers = working.map((m) => {
+    if (!touchedSet.has(m.id)) return m;
+    const chain = buildAncestorChain(working, m.uplineId);
+    return {
+      ...m,
+      ancestorIds: chain.ancestorIds,
+      ancestorUids: chain.ancestorUids,
+      updatedAt: input.nowIso,
+    };
+  });
+
+  const finalInserted = finalMembers.find((m) => m.id === insertedMember.id)!;
+  const finalChild = finalMembers.find((m) => m.id === targetChild.id)!;
+
+  return {
+    ok: true,
+    updatedMembers: finalMembers,
+    touchedIds: Array.from(touchedSet),
+    insertedMember: finalInserted,
+    movedChild: finalChild,
+  };
+}
+
+export interface DirectBvUpdateInput {
+  memberId: string;
+  personalBv: number;
+  branch1TotalBv: number;
+  branch2TotalBv: number;
+  branch1ActiveBv?: number;
+  branch2ActiveBv?: number;
+  propagateDiffToUplines?: boolean;
+  rankRules: RankRule[];
+  rankBasis: RankBasis;
+  nowIso: string;
+}
+
+/**
+ * Directly updates a member's Personal, Branch 1, and Branch 2 BV values.
+ * Optionally propagates the net difference (new - old) up the upline chain
+ * so parent branch totals stay synchronized. Ranks only upgrade upward.
+ */
+export function updateMemberBvDirect(
+  members: Member[],
+  input: DirectBvUpdateInput
+): {
+  ok: boolean;
+  error?: string;
+  updatedMembers: Member[];
+  touchedIds: string[];
+  deltas: {
+    personalDelta: number;
+    branch1TotalDelta: number;
+    branch2TotalDelta: number;
+    netTotalDelta: number;
+    netActiveDelta: number;
+  };
+} {
+  const existing = members.find((m) => m.id === input.memberId);
+  if (!existing) {
+    return {
+      ok: false,
+      error: 'Member not found.',
+      updatedMembers: members,
+      touchedIds: [],
+      deltas: {
+        personalDelta: 0,
+        branch1TotalDelta: 0,
+        branch2TotalDelta: 0,
+        netTotalDelta: 0,
+        netActiveDelta: 0,
+      },
+    };
+  }
+
+  const sanitize = (value: number | undefined, fallback: number): number => {
+    if (value === undefined) return fallback;
+    if (!Number.isFinite(value) || value < 0) return NaN;
+    return Number(value.toFixed(2));
+  };
+
+  const nextPersonal = sanitize(input.personalBv, existing.personalBv);
+  const nextB1Total = sanitize(input.branch1TotalBv, existing.branch1TotalBv);
+  const nextB2Total = sanitize(input.branch2TotalBv, existing.branch2TotalBv);
+  const personalDelta = Number((nextPersonal - existing.personalBv).toFixed(2));
+  const branch1TotalDelta = Number((nextB1Total - existing.branch1TotalBv).toFixed(2));
+  const branch2TotalDelta = Number((nextB2Total - existing.branch2TotalBv).toFixed(2));
+
+  const nextB1Active =
+    input.branch1ActiveBv !== undefined
+      ? sanitize(input.branch1ActiveBv, existing.branch1ActiveBv)
+      : Math.max(0, Number((existing.branch1ActiveBv + branch1TotalDelta).toFixed(2)));
+  const nextB2Active =
+    input.branch2ActiveBv !== undefined
+      ? sanitize(input.branch2ActiveBv, existing.branch2ActiveBv)
+      : Math.max(0, Number((existing.branch2ActiveBv + branch2TotalDelta).toFixed(2)));
+
+  if (
+    Number.isNaN(nextPersonal) ||
+    Number.isNaN(nextB1Total) ||
+    Number.isNaN(nextB2Total) ||
+    Number.isNaN(nextB1Active) ||
+    Number.isNaN(nextB2Active)
+  ) {
+    return {
+      ok: false,
+      error: 'BV values must be valid numbers of 0 or greater.',
+      updatedMembers: members,
+      touchedIds: [],
+      deltas: {
+        personalDelta: 0,
+        branch1TotalDelta: 0,
+        branch2TotalDelta: 0,
+        netTotalDelta: 0,
+        netActiveDelta: 0,
+      },
+    };
+  }
+
+  const branch1ActiveDelta = Number((nextB1Active - existing.branch1ActiveBv).toFixed(2));
+  const branch2ActiveDelta = Number((nextB2Active - existing.branch2ActiveBv).toFixed(2));
+  const netTotalDelta = Number((personalDelta + branch1TotalDelta + branch2TotalDelta).toFixed(2));
+  const netActiveDelta = Number((personalDelta + branch1ActiveDelta + branch2ActiveDelta).toFixed(2));
+
+  const map = new Map<string, Member>();
+  for (const m of members) {
+    map.set(m.id, { ...m });
+  }
+
+  const target = map.get(existing.id)!;
+  target.personalBv = nextPersonal;
+  target.branch1TotalBv = nextB1Total;
+  target.branch2TotalBv = nextB2Total;
+  target.branch1ActiveBv = nextB1Active;
+  target.branch2ActiveBv = nextB2Active;
+  const targetRank = computeRankForMember(target, input.rankRules, input.rankBasis);
+  target.rankLevel = targetRank.rankLevel;
+  target.rankName = targetRank.rankName;
+  target.updatedAt = input.nowIso;
+
+  const touched = new Set<string>([target.id]);
+
+  if (input.propagateDiffToUplines && (netTotalDelta !== 0 || netActiveDelta !== 0)) {
+    let cursor = target;
+    const visited = new Set<string>([target.id]);
+    while (cursor.uplineId && !visited.has(cursor.uplineId)) {
+      const upline = map.get(cursor.uplineId);
+      if (!upline) break;
+      visited.add(upline.id);
+
+      const branch: BranchNumber = cursor.uplineBranch === 2 ? 2 : 1;
+      if (branch === 1) {
+        upline.branch1TotalBv = Math.max(0, Number((upline.branch1TotalBv + netTotalDelta).toFixed(2)));
+        upline.branch1ActiveBv = Math.max(0, Number((upline.branch1ActiveBv + netActiveDelta).toFixed(2)));
+      } else {
+        upline.branch2TotalBv = Math.max(0, Number((upline.branch2TotalBv + netTotalDelta).toFixed(2)));
+        upline.branch2ActiveBv = Math.max(0, Number((upline.branch2ActiveBv + netActiveDelta).toFixed(2)));
+      }
+
+      const uplineRank = computeRankForMember(upline, input.rankRules, input.rankBasis);
+      upline.rankLevel = uplineRank.rankLevel;
+      upline.rankName = uplineRank.rankName;
+      upline.updatedAt = input.nowIso;
+      touched.add(upline.id);
+
+      cursor = upline;
+    }
+  }
+
+  return {
+    ok: true,
+    updatedMembers: members.map((m) => map.get(m.id) ?? m),
+    touchedIds: Array.from(touched),
+    deltas: {
+      personalDelta,
+      branch1TotalDelta,
+      branch2TotalDelta,
+      netTotalDelta,
+      netActiveDelta,
+    },
+  };
+}
+
 

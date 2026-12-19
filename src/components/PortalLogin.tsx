@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Cloud, Eye, EyeOff, KeyRound, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { AuthServerStatus } from '../store/useBusinessStore';
 
 interface PortalLoginProps {
@@ -8,6 +8,7 @@ interface PortalLoginProps {
   cloudError: string | null;
   refreshing?: boolean;
   onRefresh?: () => Promise<void>;
+  onConnectCloud?: () => Promise<void>;
   onClaimAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onLogin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenThemeEditor: () => void;
@@ -19,6 +20,7 @@ export function PortalLogin({
   cloudError,
   refreshing = false,
   onRefresh,
+  onConnectCloud,
   onClaimAdmin,
   onLogin,
   onOpenThemeEditor,
@@ -281,9 +283,29 @@ export function PortalLogin({
                     Sign In
                   </h2>
                   <p className="mt-1 text-sm text-slate-600">
-                    Enter your ID Number or Phone Number (or Admin username) and password.
+                    Use Google Cloud Sync so every member added appears live on all approved phones.
                   </p>
                 </div>
+
+                {onConnectCloud && (
+                  <div className="space-y-2.5 pb-4 border-b border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => void onConnectCloud()}
+                      className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+                    >
+                      <Cloud className="w-4 h-4" />
+                      Connect Firebase Cloud (Google)
+                    </button>
+                    <p className="text-[11px] text-emerald-800 text-center leading-snug">
+                      Recommended: stays connected automatically &amp; syncs every new member live across phones.
+                    </p>
+                  </div>
+                )}
+
+                <p className="text-[11px] font-medium text-slate-500 uppercase tracking-wide pt-0.5">
+                  Or Local Device Sign In (This Browser Only)
+                </p>
 
                 <div>
                   <label
@@ -339,10 +361,10 @@ export function PortalLogin({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
                 >
-                  <KeyRound className="w-4 h-4" />
-                  {busy ? 'Signing in...' : 'Sign In'}
+                  <KeyRound className="w-4 h-4 text-slate-600" />
+                  {busy ? 'Signing in...' : 'Sign In (Local Only)'}
                 </button>
 
                 <div className="text-xs text-slate-500 leading-relaxed pt-3 border-t border-slate-100 space-y-1">

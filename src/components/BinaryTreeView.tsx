@@ -4,13 +4,15 @@ import {
   ArrowDownRight,
   ChevronRight,
   GitBranch,
+  GitCommitHorizontal,
   Plus,
   PlusCircle,
   RotateCcw,
-  Search,
+  SlidersHorizontal,
   Users,
 } from 'lucide-react';
 import type { BranchNumber, Member } from '../types/business';
+import { SearchableMemberSelect } from './SearchableMemberSelect';
 
 interface BinaryTreeViewProps {
   allMembers: Member[];
@@ -18,6 +20,8 @@ interface BinaryTreeViewProps {
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
   onAddBvForMember?: (member: Member) => void;
+  onUpdateBvForMember?: (member: Member) => void;
+  onInsertBetween?: (targetChild: Member) => void;
 }
 
 interface TreeBranchNodeProps {
@@ -29,6 +33,8 @@ interface TreeBranchNodeProps {
   onSelectProfile: (member: Member) => void;
   onAddUnderMember: (uplineId: string, branch: BranchNumber) => void;
   onAddBvForMember?: (member: Member) => void;
+  onUpdateBvForMember?: (member: Member) => void;
+  onInsertBetween?: (targetChild: Member) => void;
 }
 
 function TreeBranchNode({
@@ -40,6 +46,8 @@ function TreeBranchNode({
   onSelectProfile,
   onAddUnderMember,
   onAddBvForMember,
+  onUpdateBvForMember,
+  onInsertBetween,
 }: TreeBranchNodeProps) {
   const b1Children = allMembers.filter(
     (m) => m.uplineId === node.id && m.uplineBranch === 1
@@ -92,7 +100,7 @@ function TreeBranchNode({
 
         <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-slate-500 truncate">{node.teamName}</span>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {onAddBvForMember && (
               <button
                 type="button"
@@ -102,6 +110,29 @@ function TreeBranchNode({
               >
                 <PlusCircle className="w-3 h-3 text-emerald-700" />
                 Add BV
+              </button>
+            )}
+            {onUpdateBvForMember && (
+              <button
+                type="button"
+                onClick={() => onUpdateBvForMember(node)}
+                aria-label={`Update BV for ${node.name}`}
+                className="px-2 py-1 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded flex items-center gap-1 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3 h-3 text-emerald-700" />
+                Update BV
+              </button>
+            )}
+            {onInsertBetween && node.uplineId !== null && (
+              <button
+                type="button"
+                onClick={() => onInsertBetween(node)}
+                aria-label={`Insert member between upline and ${node.name}`}
+                title="Insert a new member between upline and this member"
+                className="px-2 py-1 font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded flex items-center gap-1 whitespace-nowrap"
+              >
+                <GitCommitHorizontal className="w-3 h-3" />
+                Insert Between
               </button>
             )}
             <button
@@ -149,6 +180,8 @@ function TreeBranchNode({
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
                   onAddBvForMember={onAddBvForMember}
+                  onUpdateBvForMember={onUpdateBvForMember}
+                  onInsertBetween={onInsertBetween}
                 />
               ))
             )}
@@ -179,6 +212,8 @@ function TreeBranchNode({
                   onSelectProfile={onSelectProfile}
                   onAddUnderMember={onAddUnderMember}
                   onAddBvForMember={onAddBvForMember}
+                  onUpdateBvForMember={onUpdateBvForMember}
+                  onInsertBetween={onInsertBetween}
                 />
               ))
             )}
@@ -195,9 +230,10 @@ export function BinaryTreeView({
   onSelectProfile,
   onAddUnderMember,
   onAddBvForMember,
+  onUpdateBvForMember,
+  onInsertBetween,
 }: BinaryTreeViewProps) {
   const [focusId, setFocusId] = useState(initialRootId);
-  const [treeJumpQuery, setTreeJumpQuery] = useState('');
 
   const memberMap = useMemo(
     () => new Map(allMembers.map((m) => [m.id, m])),
@@ -205,16 +241,6 @@ export function BinaryTreeView({
   );
 
   const focusMember = memberMap.get(focusId) ?? memberMap.get(initialRootId) ?? allMembers[0];
-
-  const matchingJumpMembers = useMemo(() => {
-    const q = treeJumpQuery.trim().toLowerCase();
-    if (!q) return allMembers.slice(0, 60);
-    return allMembers
-      .filter((m) =>
-        `${m.memberCode} ${m.name} ${m.mobile} ${m.teamName}`.toLowerCase().includes(q)
-      )
-      .slice(0, 60);
-  }, [allMembers, treeJumpQuery]);
 
   const topRoots = useMemo(
     () => allMembers.filter((m) => m.uplineId === null),
@@ -294,30 +320,17 @@ export function BinaryTreeView({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              aria-label="Find member in tree"
-              value={treeJumpQuery}
-              onChange={(e) => setTreeJumpQuery(e.target.value)}
-              placeholder="Filter tree jump..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-40"
+        <div className="flex flex-wrap items-center gap-2 min-w-[260px] flex-1 sm:flex-initial justify-end">
+          <div className="w-full sm:w-72">
+            <SearchableMemberSelect
+              ariaLabel="Jump to member in tree"
+              members={allMembers}
+              value={focusMember.id}
+              onChange={(nextId) => setFocusId(nextId)}
+              searchPlaceholder="Type any letter, name, ID, phone..."
+              compact
             />
           </div>
-          <select
-            aria-label="Jump to member in tree"
-            value={focusMember.id}
-            onChange={(e) => setFocusId(e.target.value)}
-            className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white max-w-[210px]"
-          >
-            {matchingJumpMembers.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.memberCode} — {m.name}
-              </option>
-            ))}
-          </select>
           {focusMember.id !== initialRootId && (
             <button
               type="button"
@@ -357,7 +370,7 @@ export function BinaryTreeView({
                 {focusMember.rankName} · {focusMember.teamName}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {onAddBvForMember && (
                 <button
                   type="button"
@@ -366,6 +379,26 @@ export function BinaryTreeView({
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
                   Add BV
+                </button>
+              )}
+              {onUpdateBvForMember && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateBvForMember(focusMember)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-700" />
+                  Update BV
+                </button>
+              )}
+              {onInsertBetween && focusMember.uplineId && focusMember.id !== initialRootId && (
+                <button
+                  type="button"
+                  onClick={() => onInsertBetween(focusMember)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <GitCommitHorizontal className="w-3.5 h-3.5" />
+                  Insert Between
                 </button>
               )}
               {focusMember.uplineId && focusMember.id !== initialRootId && (
@@ -485,6 +518,8 @@ export function BinaryTreeView({
                       onSelectProfile={onSelectProfile}
                       onAddUnderMember={onAddUnderMember}
                       onAddBvForMember={onAddBvForMember}
+                      onUpdateBvForMember={onUpdateBvForMember}
+                      onInsertBetween={onInsertBetween}
                     />
                   ))}
                 </div>

@@ -158,7 +158,7 @@ export function NoticeBoardView({
     setEditing(notice);
     setTitle(notice.title);
     setBody(notice.body);
-    setCategory(notice.category);
+    setCategory(notice.category === 'Payout' ? 'BV Update' : notice.category);
     setPosterUrl(notice.posterUrl);
     setUploadedFileName(notice.posterUrl.startsWith('data:image/') ? 'Uploaded poster image' : null);
     setPinned(notice.pinned);
@@ -256,7 +256,7 @@ export function NoticeBoardView({
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-xs text-slate-500">
                       <span className="font-medium text-emerald-700">
-                        {notice.category}
+                        {notice.category === 'Payout' ? 'BV Update' : notice.category}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
@@ -379,7 +379,7 @@ export function NoticeBoardView({
                   >
                     <option value="Announcement">Announcement</option>
                     <option value="Poster">Poster</option>
-                    <option value="Payout">Payout</option>
+                    <option value="BV Update">BV Update</option>
                     <option value="Rank">Rank</option>
                   </select>
                 </div>

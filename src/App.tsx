@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { AdminWorkspace } from './components/AdminWorkspace';
+import { CloudAccessGate } from './components/CloudAccessGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MemberWorkspace } from './components/MemberWorkspace';
 import { PortalLogin } from './components/PortalLogin';
@@ -42,9 +43,27 @@ function AppShell() {
         cloudError={store.cloudError}
         refreshing={store.refreshing}
         onRefresh={store.refreshWorkspace}
+        onConnectCloud={store.signInAdminWithGoogle}
         onClaimAdmin={store.claimAdminAccount}
         onLogin={store.loginWithCredentials}
         onOpenThemeEditor={openThemeEditor}
+      />
+    );
+  } else if (store.session.mode === 'cloud' && store.needsCloudApproval && store.session.uid) {
+    view = (
+      <CloudAccessGate
+        appName={store.data.settings.appName || 'Heebaws'}
+        email={store.session.email || ''}
+        displayName={store.session.displayName}
+        uid={store.session.uid}
+        localMemberCount={store.localMemberCount}
+        localData={store.localDataSnapshot}
+        accessRequest={store.myAccessRequest}
+        busy={store.loadingCloud}
+        error={store.cloudError}
+        onRequestAccess={store.requestCloudAccess}
+        onCheckApproval={store.checkCloudAccessAndEnter}
+        onSignOut={store.logout}
       />
     );
   } else if (isAnyAdminRole(store.session.role)) {
@@ -62,10 +81,23 @@ function AppShell() {
         subAdmins={store.data.subAdmins}
         cloudEmpty={store.cloudEmpty}
         loadingCloud={store.loadingCloud}
+        autoSyncNote={store.autoSyncNote}
+        onDismissAutoSyncNote={store.clearAutoSyncNote}
+        localMemberCount={store.localMemberCount}
+        legacyDemoCount={store.legacyDemoCount}
+        unsyncedLocalCount={store.unsyncedLocalCount}
+        cloudAdmins={store.cloudAdmins}
+        cloudRequests={store.cloudRequests}
         refreshing={store.refreshing}
         onRefresh={store.refreshWorkspace}
         onSeedCloud={store.seedCloudWorkspace}
         onConnectCloud={store.signInAdminWithGoogle}
+        onApproveCloudAccess={store.approveCloudAccess}
+        onDismissCloudAccess={store.dismissCloudAccess}
+        onRemoveCloudAdmin={store.removeCloudAdmin}
+        onImportMerge={store.importMergeWorkspace}
+        onMergeLocalToCloud={store.mergeLocalToCloud}
+        onRemoveLegacyDemo={store.removeLegacyDemoRecords}
         onChangeAdminPassword={store.changeAdminPassword}
         onChangeSubAdminPassword={store.changeSubAdminPassword}
         onAddSubAdmin={store.addSubAdmin}
@@ -74,10 +106,11 @@ function AppShell() {
         onDeleteSubAdmin={store.deleteSubAdmin}
         onUpdateAppName={store.updateAppName}
         onOpenThemeEditor={openThemeEditor}
-        onResetDemo={store.resetDemoData}
         onLogout={store.logout}
         onAddMember={store.addMember}
         onUpdateMember={store.updateMember}
+        onInsertMemberBetween={store.insertMemberBetween}
+        onUpdateMemberBvDirect={store.updateMemberBvDirect}
         onAdminLogBvEntry={store.logBvEntry}
         onAdminUpdateBvEntry={store.adminUpdateBvEntry}
         onSaveProduct={store.saveProduct}
@@ -96,13 +129,16 @@ function AppShell() {
       <MemberWorkspace
         session={store.session}
         allMembers={store.data.members}
+        products={store.data.products}
         purchases={store.data.purchases}
         rankRules={store.data.rankRules}
         notices={store.data.notices}
+        settlements={store.data.settlements}
         settings={store.data.settings}
         subAdmins={store.data.subAdmins}
         refreshing={store.refreshing}
         onRefresh={store.refreshWorkspace}
+        onImportMerge={store.importMergeWorkspace}
         onLogout={store.logout}
         onOpenThemeEditor={openThemeEditor}
         onChangePassword={(currentPassword, newPassword) =>
@@ -112,7 +148,9 @@ function AppShell() {
         onUpdateBvEntry={(purchaseId, updates) =>
           store.leaderUpdateBvEntry(leaderId, purchaseId, updates)
         }
+        onUpdateMemberBvDirect={store.updateMemberBvDirect}
         onAddDownlineMember={store.addMember}
+        onInsertMemberBetween={store.insertMemberBetween}
         onUpdateDownlineMember={(targetMemberId, updates) =>
           store.leaderUpdateMember(leaderId, targetMemberId, updates)
         }

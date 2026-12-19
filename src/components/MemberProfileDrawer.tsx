@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, FileDown, KeyRound, Pencil, PlusCircle, Receipt, TrendingUp, Users, X } from 'lucide-react';
+import { Eye, EyeOff, FileDown, GitCommitHorizontal, KeyRound, Pencil, PlusCircle, Receipt, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-react';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
-import { computePayoutPreview, getBvTargetLabel, getDownlineMembers } from '../utils/treeLogic';
+import { computeBranchVolumeSummary, getBvTargetLabel, getDownlineMembers } from '../utils/treeLogic';
 import { exportMemberProfilePdf } from '../utils/pdfExport';
 
 interface MemberProfileDrawerProps {
@@ -16,6 +16,8 @@ interface MemberProfileDrawerProps {
   onSelectMember: (member: Member) => void;
   onEditMember: (member: Member) => void;
   onAddBv?: (member: Member) => void;
+  onUpdateBv?: (member: Member) => void;
+  onInsertBetween?: (member: Member) => void;
 }
 
 export function MemberProfileDrawer({
@@ -24,12 +26,13 @@ export function MemberProfileDrawer({
   purchases,
   settings,
   canEdit,
-  showPayouts = true,
   appName,
   onClose,
   onSelectMember,
   onEditMember,
   onAddBv,
+  onUpdateBv,
+  onInsertBetween,
 }: MemberProfileDrawerProps) {
   const [teamBranchFilter, setTeamBranchFilter] = useState<'all' | '1' | '2'>('all');
   const [showMemberPass, setShowMemberPass] = useState(false);
@@ -72,10 +75,9 @@ export function MemberProfileDrawer({
 
   if (!member) return null;
 
-  const payout = computePayoutPreview(
+  const volume = computeBranchVolumeSummary(
     member.branch1ActiveBv,
-    member.branch2ActiveBv,
-    settings.payoutRate
+    member.branch2ActiveBv
   );
 
   return (
@@ -108,6 +110,26 @@ export function MemberProfileDrawer({
                 Add BV
               </button>
             )}
+            {onUpdateBv && (
+              <button
+                type="button"
+                onClick={() => onUpdateBv(member)}
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-700" />
+                Update BV
+              </button>
+            )}
+            {onInsertBetween && canEdit && member.uplineId !== null && (
+              <button
+                type="button"
+                onClick={() => onInsertBetween(member)}
+                className="px-3 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <GitCommitHorizontal className="w-3.5 h-3.5" />
+                Insert Between
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -117,7 +139,7 @@ export function MemberProfileDrawer({
                   memberPurchases,
                   downline,
                   settings,
-                  showPayouts,
+                  false,
                   appName
                 )
               }
@@ -206,13 +228,11 @@ export function MemberProfileDrawer({
             )}
           </div>
 
-          {/* Branch BV & Payout Metrics */}
+          {/* Branch BV Metrics */}
           <div>
             <h3 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-700" />
-              {showPayouts
-                ? 'Branch Business Volume & 12.5% Payout Preview'
-                : 'Branch Business Volume'}
+              Branch Business Volume
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
@@ -239,33 +259,18 @@ export function MemberProfileDrawer({
                   {member.personalBv.toLocaleString()}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  {showPayouts
-                    ? `Paid: ${settings.currencySymbol}${member.totalPaidIncome.toLocaleString()}`
-                    : `${memberPurchases.filter((p) => p.status === 'confirmed').length} BV entry(ies)`}
+                  {memberPurchases.filter((p) => p.status === 'confirmed').length} BV entry(ies)
                 </p>
               </div>
-              {showPayouts ? (
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                  <p className="text-xs text-emerald-800">Pending 12.5% Payout</p>
-                  <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
-                    {settings.currencySymbol}{payout.payoutAmount.toLocaleString()}
-                  </p>
-                  <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
-                    Carry: B1 {payout.carryForwardBranch1.toLocaleString()} / B2{' '}
-                    {payout.carryForwardBranch2.toLocaleString()}
-                  </p>
-                </div>
-              ) : (
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                  <p className="text-xs text-emerald-800">Downline Team</p>
-                  <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
-                    {downline.length}
-                  </p>
-                  <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
-                    Placed under {member.memberCode}
-                  </p>
-                </div>
-              )}
+              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
+                <p className="text-xs text-emerald-800">Matched BV</p>
+                <p className="mt-1 text-base font-mono font-semibold text-emerald-900 tabular-nums">
+                  {volume.matchedBv.toLocaleString()}
+                </p>
+                <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
+                  Downline: {downline.length} member(s)
+                </p>
+              </div>
             </div>
           </div>
 

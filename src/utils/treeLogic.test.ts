@@ -474,5 +474,338 @@ test('BV under SADAKKATHULLA downline credits both SADAKKATHULLA and UMER OP Bra
   assert.equal(afterMap.get('ind-900')!.branch1TotalBv, 0);
 });
 
+test('computeBranchVolumeSummary reports matched and difference BV only, and starter notices contain no payout language', async () => {
+  const { computeBranchVolumeSummary } = await import('./treeLogic');
+  const { STARTER_NOTICES } = await import('./seedData');
+
+  const summary = computeBranchVolumeSummary(8000, 5000);
+  assert.equal(summary.matchedBv, 5000);
+  assert.equal(summary.differenceBv, 3000);
+  assert.equal(summary.carryForwardBranch1, 3000);
+  assert.equal(summary.carryForwardBranch2, 0);
+  assert.equal(summary.strongerBranch, 1);
+
+  for (const notice of STARTER_NOTICES) {
+    assert.notEqual(notice.category, 'Payout');
+    assert.equal(/payout|12\.5%|paid income/i.test(`${notice.title} ${notice.body}`), false);
+  }
+});
+
+test('filterMembersBySearch matches single letters or words across name, ID, phone, and place', async () => {
+  const { filterMembersBySearch } = await import('./treeLogic');
+  const members = [
+    makeMember({ id: 'u1', memberCode: '4244898836', name: 'UMER OP', mobile: '9947311511', place: 'PANNUR' }),
+    makeMember({ id: 's1', memberCode: '4281071719', name: 'SADAKKATHULLA', mobile: '9061921511', place: 'PANNUR' }),
+    makeMember({ id: 'a1', memberCode: '5001001001', name: 'ANSAR K', mobile: '9847009999', place: 'KOZHIKODE' }),
+  ];
+
+  // Single letter "s" matches SADAKKATHULLA first (startsWith) then ANSAR K (contains)
+  const sMatches = filterMembersBySearch(members, 's');
+  assert.deepEqual(sMatches.map((m) => m.id), ['s1', 'a1']);
+
+  // Single letter "u" matches UMER OP first (startsWith) then SADAKKATHULLA (contains)
+  const uMatches = filterMembersBySearch(members, 'u');
+  assert.deepEqual(uMatches.map((m) => m.id), ['u1', 's1']);
+
+  // Partial word & place search
+  assert.deepEqual(filterMembersBySearch(members, 'sadak').map((m) => m.id), ['s1']);
+  assert.deepEqual(filterMembersBySearch(members, 'kozh').map((m) => m.id), ['a1']);
+  assert.deepEqual(filterMembersBySearch(members, '9947').map((m) => m.id), ['u1']);
+  assert.deepEqual(filterMembersBySearch(members, '4281').map((m) => m.id), ['s1']);
+});
+
+test('insertMemberBetween places new member A between U and B and rebuilds descendant ancestor chains', async () => {
+  const { insertMemberBetween } = await import('./treeLogic');
+  const umer = makeMember({
+    id: 'umer',
+    memberCode: '4244898836',
+    name: 'UMER OP',
+    uplineId: null,
+    uplineBranch: 1,
+    branch1TotalBv: 50000,
+    branch1ActiveBv: 50000,
+  });
+  const sada = makeMember({
+    id: 'sada',
+    memberCode: '4281071719',
+    name: 'SADAKKATHULLA',
+    uplineId: 'umer',
+    uplineBranch: 1,
+    ancestorIds: ['umer'],
+    personalBv: 2000,
+    branch1TotalBv: 10000,
+    branch2TotalBv: 5000,
+    branch1ActiveBv: 10000,
+    branch2ActiveBv: 5000,
+  });
+  const child = makeMember({
+    id: 'child-1',
+    memberCode: 'C-001',
+    name: 'Grandchild',
+    uplineId: 'sada',
+    uplineBranch: 2,
+    ancestorIds: ['sada', 'umer'],
+  });
+  const newMid = makeMember({
+    id: 'mid-a',
+    memberCode: 'MID-100',
+    name: 'Inserted Leader A',
+    uplineId: 'umer',
+    uplineBranch: 1,
+  });
+
+  // Cannot insert above root
+  const rootErr = insertMemberBetween([umer, sada, child], {
+    targetChildId: 'umer',
+    newMember: newMid,
+    childBranchOnNew: 1,
+    rankRules: sampleRanks,
+    rankBasis: 'weaker_branch',
+    nowIso: NOW,
+  });
+  assert.equal(rootErr.ok, false);
+
+  // Insert MID-100 between UMER OP and SADAKKATHULLA on branch 2 with BV carry ON
+  const res = insertMemberBetween([umer, sada, child], {
+    targetChildId: 'sada',
+    newMember: newMid,
+    childBranchOnNew: 2,
+    carrySubtreeBvToNewBranch: true,
+    rankRules: sampleRanks,
+    rankBasis: 'weaker_branch',
+    nowIso: NOW,
+  });
+  assert.equal(res.ok, true);
+
+  const byId = new Map(res.updatedMembers.map((m) => [m.id, m]));
+  // UMER OP totals untouched (no double count)
+  assert.equal(byId.get('umer')!.branch1TotalBv, 50000);
+  // A sits under UMER OP Branch 1 with subtree BV carried onto Branch 2
+  assert.equal(byId.get('mid-a')!.uplineId, 'umer');
+  assert.equal(byId.get('mid-a')!.uplineBranch, 1);
+  assert.deepEqual(byId.get('mid-a')!.ancestorIds, ['umer']);
+  assert.equal(byId.get('mid-a')!.branch2TotalBv, 17000);
+  assert.equal(byId.get('mid-a')!.branch1TotalBv, 0);
+  // SADAKKATHULLA re-parented under A Branch 2
+  assert.equal(byId.get('sada')!.uplineId, 'mid-a');
+  assert.equal(byId.get('sada')!.uplineBranch, 2);
+  assert.deepEqual(byId.get('sada')!.ancestorIds, ['mid-a', 'umer']);
+  // Grandchild ancestor chain rebuilt cleanly
+  assert.deepEqual(byId.get('child-1')!.ancestorIds, ['sada', 'mid-a', 'umer']);
+});
+
+test('updateMemberBvDirect updates self/downline BV with optional upline propagation and upward-only rank', async () => {
+  const { updateMemberBvDirect } = await import('./treeLogic');
+  const umer = makeMember({
+    id: 'umer',
+    uplineId: null,
+    uplineBranch: 1,
+    branch1TotalBv: 10000,
+    branch1ActiveBv: 10000,
+    branch2TotalBv: 8000,
+    branch2ActiveBv: 8000,
+    rankLevel: 3,
+    rankName: 'Rank 3 — Gold',
+  });
+  const sada = makeMember({
+    id: 'sada',
+    uplineId: 'umer',
+    uplineBranch: 1,
+    personalBv: 1000,
+    branch1TotalBv: 3000,
+    branch1ActiveBv: 3000,
+    branch2TotalBv: 2000,
+    branch2ActiveBv: 2000,
+    rankLevel: 2,
+    rankName: 'Rank 2 — Silver',
+  });
+
+  // With upline propagation ON: increase B1 by +1500, decrease Personal by -500 => net +1000 to UMER B1
+  const res1 = updateMemberBvDirect([umer, sada], {
+    memberId: 'sada',
+    personalBv: 500,
+    branch1TotalBv: 4500,
+    branch2TotalBv: 2000,
+    propagateDiffToUplines: true,
+    rankRules: sampleRanks,
+    rankBasis: 'weaker_branch',
+    nowIso: NOW,
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.deltas.netTotalDelta, 1000);
+  const map1 = new Map(res1.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(map1.get('sada')!.personalBv, 500);
+  assert.equal(map1.get('sada')!.branch1TotalBv, 4500);
+  assert.equal(map1.get('sada')!.branch1ActiveBv, 4500);
+  assert.equal(map1.get('umer')!.branch1TotalBv, 11000);
+  assert.equal(map1.get('umer')!.branch1ActiveBv, 11000);
+
+  // With upline propagation OFF and lowered BV: rank does NOT drop below Rank 2
+  const res2 = updateMemberBvDirect(res1.updatedMembers, {
+    memberId: 'sada',
+    personalBv: 100,
+    branch1TotalBv: 200,
+    branch2TotalBv: 100,
+    propagateDiffToUplines: false,
+    rankRules: sampleRanks,
+    rankBasis: 'weaker_branch',
+    nowIso: NOW,
+  });
+  assert.equal(res2.ok, true);
+  const map2 = new Map(res2.updatedMembers.map((m) => [m.id, m]));
+  assert.equal(map2.get('sada')!.branch1TotalBv, 200);
+  assert.equal(map2.get('sada')!.rankLevel, 2);
+  assert.equal(map2.get('umer')!.branch1TotalBv, 11000);
+
+  // Rejects negative BV
+  const bad = updateMemberBvDirect([umer, sada], {
+    memberId: 'sada',
+    personalBv: -10,
+    branch1TotalBv: 0,
+    branch2TotalBv: 0,
+    rankRules: sampleRanks,
+    rankBasis: 'weaker_branch',
+    nowIso: NOW,
+  });
+  assert.equal(bad.ok, false);
+});
+
+test('mergeWorkspaceData preserves friend uploads and existing records without data loss', async () => {
+  const { createBackupFile, mergeWorkspaceData, parseBackupFileJson } = await import('./workspaceSync');
+  const { createStarterDataset } = await import('./seedData');
+  const base = createStarterDataset();
+
+  const friendNewMember = makeMember({
+    id: 'fr-001',
+    memberCode: '9988776655',
+    name: 'Friend Uploaded Leader',
+    mobile: '9876543210',
+    place: 'KANNUR',
+    uplineId: '4281071719',
+    uplineBranch: 1,
+    updatedAt: '2026-12-18T12:00:00.000Z',
+  });
+  const updatedSada = {
+    ...base.members.find((m) => m.id === '4281071719')!,
+    personalBv: 25000,
+    updatedAt: '2026-12-18T12:05:00.000Z',
+  };
+
+  const backup = createBackupFile(
+    { ...base, members: [base.members[0], updatedSada, friendNewMember] },
+    'local'
+  );
+  const parsed = parseBackupFileJson(JSON.stringify(backup));
+  assert.equal(parsed.ok, true);
+  assert.ok(parsed.payload);
+
+  const mergedRes = mergeWorkspaceData(base, parsed.payload!);
+  assert.equal(mergedRes.stats.membersAdded, 1);
+  assert.equal(mergedRes.stats.membersUpdated, 1);
+  assert.equal(mergedRes.merged.members.length, 3);
+  assert.ok(mergedRes.merged.members.find((m) => m.id === 'fr-001'));
+  assert.equal(mergedRes.merged.members.find((m) => m.id === '4281071719')!.personalBv, 25000);
+  assert.deepEqual(
+    mergedRes.merged.members.find((m) => m.id === 'fr-001')!.ancestorIds,
+    ['4281071719', '4244898836']
+  );
+
+  // Invalid JSON safely rejected
+  assert.equal(parseBackupFileJson('{not-json').ok, false);
+  assert.equal(parseBackupFileJson('{"members":[]}').ok, false);
+});
+
+test('countUnsyncedLocalMembers detects new and newer local records without deleting anything', async () => {
+  const { countUnsyncedLocalMembers } = await import('./workspaceSync');
+  const cloudMembers = [
+    makeMember({
+      id: 'm1',
+      memberCode: '4244898836',
+      name: 'UMER OP',
+      uplineId: null,
+      updatedAt: '2026-12-18T10:00:00.000Z',
+    }),
+  ];
+  const localMembers = [
+    makeMember({
+      id: 'm1',
+      memberCode: '4244898836',
+      name: 'UMER OP',
+      uplineId: null,
+      updatedAt: '2026-12-18T10:00:00.000Z',
+    }),
+    makeMember({
+      id: 'm2',
+      memberCode: '4281071719',
+      name: 'SADAKKATHULLA',
+      uplineId: 'm1',
+      updatedAt: '2026-12-18T11:00:00.000Z',
+    }),
+  ];
+  assert.equal(countUnsyncedLocalMembers(cloudMembers, localMembers), 1);
+
+  const newerLocal = [
+    { ...localMembers[0], updatedAt: '2026-12-18T12:00:00.000Z' },
+    localMembers[1],
+  ];
+  assert.equal(countUnsyncedLocalMembers(cloudMembers, newerLocal), 2);
+  assert.equal(countUnsyncedLocalMembers(localMembers, localMembers), 0);
+});
+
+test('mergeWorkspaceData and countUnsyncedLocalMembers skip legacy demo accounts', async () => {
+  const { createStarterDataset } = await import('./seedData');
+  const { countLegacyDemoRecords, countUnsyncedLocalMembers, mergeWorkspaceData } = await import(
+    './workspaceSync'
+  );
+  const base = createStarterDataset();
+  const demoMember = makeMember({
+    id: 'hb-001',
+    memberCode: 'HB-001',
+    name: 'Legacy Demo',
+    uplineId: null,
+  });
+  const realFriendMember = makeMember({
+    id: '9988776655',
+    memberCode: '9988776655',
+    name: 'Real Added Member',
+    uplineId: '4281071719',
+    uplineBranch: 1,
+  });
+
+  assert.equal(countLegacyDemoRecords([demoMember, ...base.members], []), 1);
+  assert.equal(countUnsyncedLocalMembers(base.members, [demoMember, realFriendMember]), 1);
+
+  const res = mergeWorkspaceData(base, {
+    members: [demoMember, realFriendMember],
+    purchases: [
+      {
+        id: 'pur-001',
+        memberId: 'hb-001',
+        memberCode: 'HB-001',
+        memberName: 'Legacy Demo',
+        ownerUid: '',
+        ancestorUids: [],
+        productId: 'prod-1',
+        productName: 'Old Demo',
+        creditTarget: 'personal',
+        quantity: 1,
+        unitPrice: 100,
+        unitBv: 100,
+        totalPrice: 100,
+        totalBv: 100,
+        status: 'confirmed',
+        notes: '',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+  });
+
+  assert.equal(res.merged.members.some((m) => m.id === 'hb-001'), false);
+  assert.equal(res.merged.purchases.some((p) => p.id === 'pur-001'), false);
+  assert.equal(res.merged.members.some((m) => m.id === '9988776655'), true);
+});
+
+
 
 

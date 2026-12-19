@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
   where,
@@ -18,6 +19,8 @@ import type {
   BranchNumber,
   BusinessSettings,
   BvCreditTarget,
+  CloudAccessRequest,
+  CloudAdminRecord,
   Member,
   Notice,
   Product,
@@ -36,18 +39,30 @@ import {
   findSubAdminByIdentifier,
   getBvTargetLabel,
   hasMemberIdentifierMatch,
+  insertMemberBetween,
   isMemberInLeaderScope,
   isRootMemberIdentifier,
   recomputeAllRanks,
   settleWeeklyPayouts,
+  updateMemberBvDirect,
   verifyUserPassword,
   wouldCreateCycle,
 } from '../utils/treeLogic';
+import {
+  countLegacyDemoRecords,
+  countUnsyncedLocalMembers,
+  isLegacyDemoMemberId,
+  isLegacyDemoPurchaseId,
+  mergeWorkspaceData,
+  type MergeStats,
+  type WorkspacePayload,
+} from '../utils/workspaceSync';
 import {
   createStarterDataset,
   DEFAULT_SETTINGS,
   LEGACY_DEMO_MEMBER_IDS,
   LEGACY_DEMO_PURCHASE_IDS,
+  STARTER_NOTICES,
   STARTER_RANK_RULES,
   STARTER_SUB_ADMINS,
   UMER_OP_PROFILE,
@@ -101,6 +116,23 @@ function isLegacyRankChart(rankRules: RankRule[] | undefined): boolean {
 
 function isLegacyStarterPin(memberId: string, pinCode: string): boolean {
   return /^hb-0(0[1-9]|1[0-6])$/.test(memberId) && /^10(0[1-9]|1[0-6])$/.test(pinCode);
+}
+
+function normalizeLegacyNotices(notices: Notice[]): { notices: Notice[]; changed: boolean } {
+  let changed = false;
+  const replacementNotice3 = STARTER_NOTICES.find((n) => n.id === 'notice-3');
+  const next = notices.map((n) => {
+    if (
+      replacementNotice3 &&
+      n.id === 'notice-3' &&
+      (n.category === 'Payout' || /payout/i.test(n.title) || /12\.5%/.test(n.body))
+    ) {
+      changed = true;
+      return replacementNotice3;
+    }
+    return n;
+  });
+  return { notices: next, changed };
 }
 
 function loadDemoWorkspace(): WorkspaceData {
@@ -241,11 +273,19 @@ function loadDemoWorkspace(): WorkspaceData {
           changed = true;
         }
 
+        const normalizedNotices = normalizeLegacyNotices(
+          Array.isArray(parsed.notices) ? parsed.notices : []
+        );
+        if (normalizedNotices.changed) {
+          changed = true;
+        }
+
         if (changed) {
           const upgraded: WorkspaceData = {
             ...parsed,
             rankRules: nextRankRules,
             members: nextMembers,
+            notices: normalizedNotices.notices,
             settings: nextSettings,
             subAdmins: nextSubAdmins,
           };
@@ -277,6 +317,37 @@ function saveDemoWorkspace(data: WorkspaceData): void {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function loadLocalSnapshot(): WorkspaceData | null {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceData;
+    return parsed && Array.isArray(parsed.members) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function getLocalMemberCount(): number {
+  return loadLocalSnapshot()?.members.length ?? 0;
+}
+
+async function commitBatchedWrites(
+  ops: Array<{ collection: string; id: string; data: unknown }>
+): Promise<void> {
+  const CHUNK = 400;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const slice = ops.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const op of slice) {
+      batch.set(doc(db, op.collection, op.id), op.data);
+    }
+    await batch.commit().catch((e) =>
+      handleFirestoreError(e, OperationType.WRITE, slice[0]?.collection || 'batch')
+    );
+  }
 }
 
 export function useBusinessStore() {
@@ -320,6 +391,14 @@ export function useBusinessStore() {
   const [refreshing, setRefreshing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudEmpty, setCloudEmpty] = useState(false);
+  const [cloudAdmins, setCloudAdmins] = useState<CloudAdminRecord[]>([]);
+  const [cloudRequests, setCloudRequests] = useState<CloudAccessRequest[]>([]);
+  const [myAccessRequest, setMyAccessRequest] = useState<CloudAccessRequest | null>(null);
+  const [needsCloudApproval, setNeedsCloudApproval] = useState(false);
+  const [autoSyncNote, setAutoSyncNote] = useState<string | null>(null);
+  const autoResumedUidRef = useRef<string | null>(null);
+  const autoMergedUidRef = useRef<string | null>(null);
+  const cloudApprovedUidRef = useRef<string | null>(null);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -364,6 +443,113 @@ export function useBusinessStore() {
     return unsub;
   }, [refreshAuthStatus]);
 
+  // Real-time live sync across all approved Cloud devices
+  useEffect(() => {
+    const isApprovedCloudUser =
+      session?.mode === 'cloud' &&
+      (session.role === 'super_admin' || cloudApprovedUidRef.current === firebaseUser?.uid);
+    if (!authReady || !firebaseUser || !isApprovedCloudUser) {
+      return;
+    }
+
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'members'), limit(500)),
+        (snap) => {
+          const nextMembers = snap.docs.map((d) => d.data() as Member);
+          setData((prev) => ({ ...prev, members: nextMembers }));
+          if (nextMembers.length > 0) setCloudEmpty(false);
+        },
+        (err) => console.error('Cloud members sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'purchases'), limit(500)),
+        (snap) => {
+          const nextPurchases = snap.docs
+            .map((d) => d.data() as Purchase)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setData((prev) => ({ ...prev, purchases: nextPurchases }));
+        },
+        (err) => console.error('Cloud purchases sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'notices'), limit(100)),
+        (snap) => {
+          const raw = snap.docs
+            .map((d) => d.data() as Notice)
+            .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
+          setData((prev) => ({ ...prev, notices: normalizeLegacyNotices(raw).notices }));
+        },
+        (err) => console.error('Cloud notices sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'sub_admins'), limit(100)),
+        (snap) => {
+          const nextSubAdmins = snap.docs.map((d) => d.data() as SubAdmin);
+          if (nextSubAdmins.length > 0) {
+            setData((prev) => ({ ...prev, subAdmins: nextSubAdmins }));
+          }
+        },
+        (err) => console.error('Cloud sub_admins sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'settings', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            const rawSettings = snap.data() as BusinessSettings;
+            const normalized =
+              rawSettings.rootMemberId === 'hb-001'
+                ? { ...rawSettings, rootMemberId: DEFAULT_SETTINGS.rootMemberId }
+                : rawSettings;
+            setData((prev) => ({ ...prev, settings: normalized }));
+          }
+        },
+        (err) => console.error('Cloud settings sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'admins'), limit(100)),
+        (snap) => {
+          setCloudAdmins(snap.docs.map((d) => d.data() as CloudAdminRecord));
+        },
+        (err) => console.error('Cloud admins sync error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'access_requests'), limit(100)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as CloudAccessRequest)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          setCloudRequests(list);
+        },
+        (err) => console.error('Cloud access_requests sync error:', err)
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, firebaseUser, session?.mode, session?.role]);
+
   const loadCloudData = useCallback(async (user: User, isAdminUser: boolean, linkedMemberId: string | null) => {
     setLoadingCloud(true);
     setCloudError(null);
@@ -394,6 +580,10 @@ export function useBusinessStore() {
         noticesSnap,
         settlementsSnap,
         settingsSnap,
+        subAdminsSnap,
+        adminsSnap,
+        requestsSnap,
+        myReqSnap,
       ] = await Promise.all([
         getDocs(membersQuery).catch((e) => handleFirestoreError(e, OperationType.LIST, 'members')),
         downlineQuery
@@ -422,6 +612,18 @@ export function useBusinessStore() {
         getDoc(doc(db, 'settings', 'global')).catch((e) =>
           handleFirestoreError(e, OperationType.GET, 'settings/global')
         ),
+        isAdminUser
+          ? getDocs(query(collection(db, 'sub_admins'), limit(100))).catch(() => null)
+          : Promise.resolve(null),
+        isAdminUser
+          ? getDocs(query(collection(db, 'admins'), limit(100))).catch(() => null)
+          : Promise.resolve(null),
+        isAdminUser
+          ? getDocs(query(collection(db, 'access_requests'), limit(100))).catch(() => null)
+          : Promise.resolve(null),
+        !isAdminUser
+          ? getDoc(doc(db, 'access_requests', user.uid)).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       const memberMap = new Map<string, Member>();
@@ -453,9 +655,10 @@ export function useBusinessStore() {
       const rankRules = ranksSnap.docs
         .map((d) => d.data() as RankRule)
         .sort((a, b) => a.level - b.level);
-      const notices = noticesSnap.docs
+      const rawNotices = noticesSnap.docs
         .map((d) => d.data() as Notice)
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
+      const notices = normalizeLegacyNotices(rawNotices).notices;
       const settlements = settlementsSnap.docs
         .map((d) => d.data() as Settlement)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -467,21 +670,139 @@ export function useBusinessStore() {
           ? { ...rawSettings, rootMemberId: DEFAULT_SETTINGS.rootMemberId }
           : rawSettings;
 
+      const cloudSubAdmins = subAdminsSnap ? subAdminsSnap.docs.map((d) => d.data() as SubAdmin) : [];
+      if (adminsSnap) {
+        setCloudAdmins(adminsSnap.docs.map((d) => d.data() as CloudAdminRecord));
+      }
+      if (requestsSnap) {
+        setCloudRequests(
+          requestsSnap.docs
+            .map((d) => d.data() as CloudAccessRequest)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+      if (myReqSnap && myReqSnap.exists()) {
+        setMyAccessRequest(myReqSnap.data() as CloudAccessRequest);
+      } else if (!isAdminUser) {
+        setMyAccessRequest(null);
+      }
+
       const cachedLocal = loadDemoWorkspace();
-      setCloudEmpty(members.length === 0 && products.length === 0);
+      let finalMembers = members;
+      let finalProducts = products;
+      let finalPurchases = purchases;
+      let finalRankRules = rankRules;
+      let finalNotices = notices;
+      let finalSettlements = settlements;
+      let finalSettings = settings;
+      let finalSubAdmins = cloudSubAdmins.length > 0 ? cloudSubAdmins : cachedLocal.subAdmins || [];
+
+      // Automatically merge any unsynced real local records into Firebase Cloud once per approved sign-in
+      // so users never have to click a manual Sync button after adding someone.
+      if (isAdminUser && autoMergedUidRef.current !== user.uid) {
+        autoMergedUidRef.current = user.uid;
+        const localSnap = loadLocalSnapshot();
+        const unsyncedMembersCount = localSnap
+          ? countUnsyncedLocalMembers(members, localSnap.members)
+          : 0;
+        const shouldSeedCatalog =
+          members.length === 0 && products.length === 0 && localSnap && localSnap.members.length > 0;
+
+        if (localSnap && (unsyncedMembersCount > 0 || shouldSeedCatalog)) {
+          const basePayload: WorkspacePayload = {
+            members,
+            products,
+            purchases,
+            rankRules,
+            notices,
+            settlements,
+            settings: settingsSnap.exists()
+              ? settings
+              : { ...settings, updatedAt: '' },
+            subAdmins: cloudSubAdmins,
+          };
+          const { merged, stats } = mergeWorkspaceData(basePayload, localSnap);
+          const ops: Array<{ collection: string; id: string; data: unknown }> = [];
+
+          const prevMembersById = new Map(members.map((m) => [m.id, m]));
+          merged.members.forEach((m) => {
+            const prev = prevMembersById.get(m.id);
+            if (!prev || prev.updatedAt !== m.updatedAt) {
+              ops.push({ collection: 'members', id: m.id, data: m });
+            }
+          });
+
+          const prevPurchaseIds = new Set(purchases.map((p) => p.id));
+          merged.purchases.forEach((p) => {
+            if (!prevPurchaseIds.has(p.id)) {
+              ops.push({ collection: 'purchases', id: p.id, data: p });
+            }
+          });
+
+          if (products.length === 0) {
+            merged.products.forEach((p) => ops.push({ collection: 'products', id: p.id, data: p }));
+          }
+          if (rankRules.length === 0) {
+            merged.rankRules.forEach((r) => ops.push({ collection: 'ranks', id: r.id, data: r }));
+          }
+          if (notices.length === 0) {
+            merged.notices.forEach((n) => ops.push({ collection: 'notices', id: n.id, data: n }));
+          }
+
+          const prevSubAdminIds = new Set(cloudSubAdmins.map((sa) => sa.id));
+          merged.subAdmins.forEach((sa) => {
+            if (!prevSubAdminIds.has(sa.id)) {
+              ops.push({
+                collection: 'sub_admins',
+                id: sa.id,
+                data: { ...sa, scopedMemberId: sa.scopedMemberId ?? null },
+              });
+            }
+          });
+
+          if (!settingsSnap.exists()) {
+            ops.push({ collection: 'settings', id: 'global', data: merged.settings });
+          }
+
+          if (ops.length > 0) {
+            await commitBatchedWrites(ops);
+            finalMembers = merged.members;
+            finalProducts = merged.products;
+            finalPurchases = merged.purchases;
+            finalRankRules = merged.rankRules;
+            finalNotices = merged.notices;
+            finalSettlements = merged.settlements;
+            finalSettings = merged.settings;
+            finalSubAdmins = merged.subAdmins;
+            if (stats.membersAdded > 0 || stats.membersUpdated > 0) {
+              setAutoSyncNote(
+                `Auto-synced ${stats.membersAdded + stats.membersUpdated} local member record(s) to Firebase Cloud.`
+              );
+            }
+          }
+        }
+      }
+
+      setCloudEmpty(finalMembers.length === 0 && finalProducts.length === 0);
       setData({
-        members,
-        products,
-        purchases,
-        rankRules,
-        notices,
-        settlements,
-        settings,
-        subAdmins: cachedLocal.subAdmins || [],
+        members: finalMembers,
+        products: finalProducts,
+        purchases: finalPurchases,
+        rankRules: finalRankRules,
+        notices: finalNotices,
+        settlements: finalSettlements,
+        settings: finalSettings,
+        subAdmins: finalSubAdmins,
       });
 
-      if (!isAdminUser && linkedMemberId && !memberMap.has(linkedMemberId)) {
-        setCloudError('Your Google account is not yet linked to a Member ID. Contact Admin to link your profile.');
+      if (!isAdminUser && finalMembers.length === 0) {
+        setNeedsCloudApproval(true);
+        setCloudError(null);
+      } else {
+        setNeedsCloudApproval(false);
+        if (!isAdminUser && linkedMemberId && !finalMembers.some((m) => m.id === linkedMemberId)) {
+          setCloudError('Your Google account is not yet linked to a Member ID. Contact Admin to link your profile.');
+        }
       }
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : 'Failed to load Firebase workspace.');
@@ -489,6 +810,45 @@ export function useBusinessStore() {
       setLoadingCloud(false);
     }
   }, []);
+
+  // Automatically restore an approved Google Cloud session on reload/reopen so devices stay synced
+  useEffect(() => {
+    if (!authReady || !firebaseUser || session || autoResumedUidRef.current === firebaseUser.uid) {
+      return;
+    }
+    autoResumedUidRef.current = firebaseUser.uid;
+    let cancelled = false;
+    (async () => {
+      try {
+        let isAdminUser = firebaseUser.email === ADMIN_EMAIL;
+        if (!isAdminUser) {
+          const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+          isAdminUser = Boolean(adminDoc?.exists());
+        }
+        if (cancelled) return;
+        if (isAdminUser) {
+          cloudApprovedUidRef.current = firebaseUser.uid;
+          setNeedsCloudApproval(false);
+          setSession({
+            mode: 'cloud',
+            role: 'super_admin',
+            memberId: null,
+            subAdminId: null,
+            scopedMemberId: null,
+            displayName: firebaseUser.displayName || 'Super Admin',
+            email: firebaseUser.email,
+            uid: firebaseUser.uid,
+          });
+          await loadCloudData(firebaseUser, true, null);
+        }
+      } catch {
+        // leave user on login screen gracefully
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, loadCloudData, session]);
 
   const claimAdminAccount = useCallback(
     async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -605,21 +965,47 @@ export function useBusinessStore() {
               localData.members.find((m) => m.uplineId === null) ??
               localData.members.find((m) => m.id === localData.settings.rootMemberId);
 
-            setData(localData);
+            // If this browser already has an approved Google Cloud account, stay in Cloud mode automatically
+            let useCloud = false;
+            if (firebaseUser) {
+              let approved = firebaseUser.email === ADMIN_EMAIL;
+              if (!approved) {
+                const admDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+                approved = Boolean(admDoc?.exists());
+              }
+              useCloud = approved;
+              if (approved) cloudApprovedUidRef.current = firebaseUser.uid;
+            }
+
             setAdminToken(null);
             setStaticAdminMode(false);
             setCloudEmpty(false);
             setCloudError(null);
-            setSession({
-              mode: 'demo',
-              role: 'admin',
-              memberId: matchedAdminMember?.id ?? localData.settings.rootMemberId,
-              subAdminId: subAdminMatch.id,
-              scopedMemberId: subAdminMatch.scopedMemberId,
-              displayName: `${subAdminMatch.displayName} (Admin)`,
-              email: null,
-              uid: null,
-            });
+            if (useCloud && firebaseUser) {
+              setSession({
+                mode: 'cloud',
+                role: 'admin',
+                memberId: matchedAdminMember?.id ?? localData.settings.rootMemberId,
+                subAdminId: subAdminMatch.id,
+                scopedMemberId: subAdminMatch.scopedMemberId,
+                displayName: `${subAdminMatch.displayName} (Admin)`,
+                email: firebaseUser.email,
+                uid: firebaseUser.uid,
+              });
+              await loadCloudData(firebaseUser, true, matchedAdminMember?.id ?? null);
+            } else {
+              setData(localData);
+              setSession({
+                mode: 'demo',
+                role: 'admin',
+                memberId: matchedAdminMember?.id ?? localData.settings.rootMemberId,
+                subAdminId: subAdminMatch.id,
+                scopedMemberId: subAdminMatch.scopedMemberId,
+                displayName: `${subAdminMatch.displayName} (Admin)`,
+                email: null,
+                uid: null,
+              });
+            }
             return { ok: true };
           }
           return {
@@ -637,20 +1023,44 @@ export function useBusinessStore() {
         );
 
         if (foundMember) {
-          setData(localData);
+          let useCloud = false;
+          if (firebaseUser) {
+            let approved = firebaseUser.email === ADMIN_EMAIL;
+            if (!approved) {
+              const admDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+              approved = Boolean(admDoc?.exists());
+            }
+            useCloud = approved;
+            if (approved) cloudApprovedUidRef.current = firebaseUser.uid;
+          }
           setAdminToken(null);
           setCloudEmpty(false);
           setCloudError(null);
-          setSession({
-            mode: 'demo',
-            role: 'member',
-            memberId: foundMember.id,
-            subAdminId: null,
-            scopedMemberId: null,
-            displayName: foundMember.name,
-            email: null,
-            uid: null,
-          });
+          if (useCloud && firebaseUser) {
+            setSession({
+              mode: 'cloud',
+              role: 'member',
+              memberId: foundMember.id,
+              subAdminId: null,
+              scopedMemberId: null,
+              displayName: foundMember.name,
+              email: firebaseUser.email,
+              uid: firebaseUser.uid,
+            });
+            await loadCloudData(firebaseUser, true, foundMember.id);
+          } else {
+            setData(localData);
+            setSession({
+              mode: 'demo',
+              role: 'member',
+              memberId: foundMember.id,
+              subAdminId: null,
+              scopedMemberId: null,
+              displayName: foundMember.name,
+              email: null,
+              uid: null,
+            });
+          }
           return { ok: true };
         }
 
@@ -686,21 +1096,45 @@ export function useBusinessStore() {
             username?: string;
           };
           if (json.ok && json.token) {
-            setData(localData);
+            let useCloud = false;
+            if (firebaseUser) {
+              let approved = firebaseUser.email === ADMIN_EMAIL;
+              if (!approved) {
+                const admDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+                approved = Boolean(admDoc?.exists());
+              }
+              useCloud = approved;
+              if (approved) cloudApprovedUidRef.current = firebaseUser.uid;
+            }
             setAdminToken(json.token);
             setStaticAdminMode(false);
             setCloudEmpty(false);
             setCloudError(null);
-            setSession({
-              mode: 'demo',
-              role: 'super_admin',
-              memberId: null,
-              subAdminId: null,
-              scopedMemberId: null,
-              displayName: `${json.username || cleanUser} (Super Admin)`,
-              email: null,
-              uid: null,
-            });
+            if (useCloud && firebaseUser) {
+              setSession({
+                mode: 'cloud',
+                role: 'super_admin',
+                memberId: null,
+                subAdminId: null,
+                scopedMemberId: null,
+                displayName: `${json.username || cleanUser} (Super Admin)`,
+                email: firebaseUser.email,
+                uid: firebaseUser.uid,
+              });
+              await loadCloudData(firebaseUser, true, null);
+            } else {
+              setData(localData);
+              setSession({
+                mode: 'demo',
+                role: 'super_admin',
+                memberId: null,
+                subAdminId: null,
+                scopedMemberId: null,
+                displayName: `${json.username || cleanUser} (Super Admin)`,
+                email: null,
+                uid: null,
+              });
+            }
             return { ok: true };
           }
         } else if (res.status === 404 || res.status === 405 || res.status >= 500 || !isJson) {
@@ -718,28 +1152,52 @@ export function useBusinessStore() {
         const staticCred = loadStaticAdminCredential();
         const staticOk = await verifyStaticAdminCredentials(cleanUser, password, staticCred);
         if (staticOk) {
-          setData(localData);
+          let useCloud = false;
+          if (firebaseUser) {
+            let approved = firebaseUser.email === ADMIN_EMAIL;
+            if (!approved) {
+              const admDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+              approved = Boolean(admDoc?.exists());
+            }
+            useCloud = approved;
+            if (approved) cloudApprovedUidRef.current = firebaseUser.uid;
+          }
           setAdminToken(null);
           setStaticAdminMode(true);
           setCloudEmpty(false);
           setCloudError(null);
-          setSession({
-            mode: 'demo',
-            role: 'super_admin',
-            memberId: null,
-            subAdminId: null,
-            scopedMemberId: null,
-            displayName: `${staticCred.username} (Super Admin)`,
-            email: null,
-            uid: null,
-          });
+          if (useCloud && firebaseUser) {
+            setSession({
+              mode: 'cloud',
+              role: 'super_admin',
+              memberId: null,
+              subAdminId: null,
+              scopedMemberId: null,
+              displayName: `${staticCred.username} (Super Admin)`,
+              email: firebaseUser.email,
+              uid: firebaseUser.uid,
+            });
+            await loadCloudData(firebaseUser, true, null);
+          } else {
+            setData(localData);
+            setSession({
+              mode: 'demo',
+              role: 'super_admin',
+              memberId: null,
+              subAdminId: null,
+              scopedMemberId: null,
+              displayName: `${staticCred.username} (Super Admin)`,
+              email: null,
+              uid: null,
+            });
+          }
           return { ok: true };
         }
       }
 
       return { ok: false, error: 'Invalid username or password.' };
     },
-    [authStatus.adminConfigured, authStatus.adminUsername]
+    [authStatus.adminConfigured, authStatus.adminUsername, firebaseUser, loadCloudData]
   );
 
   const changeAdminPassword = useCallback(
@@ -835,6 +1293,8 @@ export function useBusinessStore() {
       }
 
       if (isAdminUser) {
+        cloudApprovedUidRef.current = user.uid;
+        setNeedsCloudApproval(false);
         setSession({
           mode: 'cloud',
           role: 'super_admin',
@@ -867,13 +1327,158 @@ export function useBusinessStore() {
     }
   }, [loadCloudData]);
 
+  const requestCloudAccess = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!firebaseUser || !firebaseUser.email) {
+      return { ok: false, error: 'Sign in with Google first to request Cloud sync access.' };
+    }
+    try {
+      const now = new Date().toISOString();
+      const existingSnap = await getDoc(doc(db, 'access_requests', firebaseUser.uid)).catch(() => null);
+      const createdAt =
+        existingSnap && existingSnap.exists()
+          ? ((existingSnap.data() as CloudAccessRequest).createdAt || now)
+          : now;
+      const payload: CloudAccessRequest = {
+        uid: firebaseUser.uid,
+        email: firebaseUser.email,
+        name: (firebaseUser.displayName || firebaseUser.email.split('@')[0] || 'Team User').slice(0, 120),
+        status: 'pending',
+        createdAt,
+        updatedAt: now,
+      };
+      await setDoc(doc(db, 'access_requests', firebaseUser.uid), payload).catch((e) =>
+        handleFirestoreError(e, OperationType.WRITE, `access_requests/${firebaseUser.uid}`)
+      );
+      setMyAccessRequest(payload);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not send access request.',
+      };
+    }
+  }, [firebaseUser]);
+
+  const checkCloudAccessAndEnter = useCallback(async (): Promise<{
+    ok: boolean;
+    approved: boolean;
+    error?: string;
+  }> => {
+    if (!firebaseUser) {
+      return { ok: false, approved: false, error: 'Not signed in with Google.' };
+    }
+    try {
+      let isAdminUser = firebaseUser.email === ADMIN_EMAIL;
+      if (!isAdminUser) {
+        const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null);
+        isAdminUser = Boolean(adminDoc?.exists());
+      }
+      if (isAdminUser) {
+        cloudApprovedUidRef.current = firebaseUser.uid;
+        setNeedsCloudApproval(false);
+        setSession({
+          mode: 'cloud',
+          role: 'super_admin',
+          memberId: null,
+          subAdminId: null,
+          scopedMemberId: null,
+          displayName: firebaseUser.displayName || 'Cloud Admin',
+          email: firebaseUser.email,
+          uid: firebaseUser.uid,
+        });
+        await loadCloudData(firebaseUser, true, null);
+        return { ok: true, approved: true };
+      }
+      const reqDoc = await getDoc(doc(db, 'access_requests', firebaseUser.uid)).catch(() => null);
+      if (reqDoc && reqDoc.exists()) {
+        setMyAccessRequest(reqDoc.data() as CloudAccessRequest);
+      }
+      return { ok: true, approved: false };
+    } catch (err) {
+      return {
+        ok: false,
+        approved: false,
+        error: err instanceof Error ? err.message : 'Failed to check approval status.',
+      };
+    }
+  }, [firebaseUser, loadCloudData]);
+
+  const approveCloudAccess = useCallback(
+    async (input: { uid: string; email: string; name: string }): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.mode !== 'cloud' || session.role !== 'super_admin') {
+        return { ok: false, error: 'Connect with Super Admin Google account first.' };
+      }
+      const cleanUid = input.uid.trim();
+      const cleanEmail = input.email.trim();
+      const cleanName = (input.name.trim() || cleanEmail.split('@')[0] || 'Cloud Admin').slice(0, 120);
+      if (!cleanUid || !/^[a-zA-Z0-9_-]+$/.test(cleanUid)) {
+        return { ok: false, error: 'Enter a valid Google User ID (UID).' };
+      }
+      if (!cleanEmail || cleanEmail.length < 3) {
+        return { ok: false, error: 'Enter the user’s Google email address.' };
+      }
+      try {
+        const now = new Date().toISOString();
+        const adminRecord: CloudAdminRecord = {
+          uid: cleanUid,
+          email: cleanEmail,
+          name: cleanName,
+          createdAt: now,
+        };
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'admins', cleanUid), adminRecord);
+        const existingReq = cloudRequests.find((r) => r.uid === cleanUid);
+        if (existingReq) {
+          batch.set(doc(db, 'access_requests', cleanUid), {
+            ...existingReq,
+            status: 'approved',
+            updatedAt: now,
+          });
+        }
+        await batch.commit().catch((e) =>
+          handleFirestoreError(e, OperationType.WRITE, `admins/${cleanUid}`)
+        );
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Could not approve Cloud access.' };
+      }
+    },
+    [cloudRequests, session?.mode, session?.role]
+  );
+
+  const dismissCloudAccess = useCallback(
+    async (uid: string): Promise<void> => {
+      if (session?.mode !== 'cloud' || session.role !== 'super_admin') return;
+      await deleteDoc(doc(db, 'access_requests', uid)).catch((e) =>
+        handleFirestoreError(e, OperationType.DELETE, `access_requests/${uid}`)
+      );
+    },
+    [session?.mode, session?.role]
+  );
+
+  const removeCloudAdmin = useCallback(
+    async (uid: string): Promise<void> => {
+      if (session?.mode !== 'cloud' || session.role !== 'super_admin') return;
+      await deleteDoc(doc(db, 'admins', uid)).catch((e) =>
+        handleFirestoreError(e, OperationType.DELETE, `admins/${uid}`)
+      );
+    },
+    [session?.mode, session?.role]
+  );
+
   const logout = useCallback(async () => {
     if (session?.mode === 'cloud' && firebaseUser) {
       await signOut(auth).catch(() => undefined);
     }
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    autoResumedUidRef.current = null;
+    autoMergedUidRef.current = null;
+    cloudApprovedUidRef.current = null;
+    setAutoSyncNote(null);
     setAdminToken(null);
     setStaticAdminMode(false);
+    setNeedsCloudApproval(false);
+    setMyAccessRequest(null);
     setSession(null);
     setCloudError(null);
   }, [firebaseUser, session?.mode]);
@@ -891,6 +1496,7 @@ export function useBusinessStore() {
       starter.purchases.forEach((pur) => batch.set(doc(db, 'purchases', pur.id), pur));
       starter.rankRules.forEach((r) => batch.set(doc(db, 'ranks', r.id), r));
       starter.notices.forEach((n) => batch.set(doc(db, 'notices', n.id), n));
+      starter.subAdmins.forEach((sa) => batch.set(doc(db, 'sub_admins', sa.id), sa));
       batch.set(doc(db, 'settings', 'global'), starter.settings);
 
       await batch.commit().catch((e) => handleFirestoreError(e, OperationType.WRITE, 'batch-seed'));
@@ -912,6 +1518,45 @@ export function useBusinessStore() {
     saveDemoWorkspace(starter);
     setData(starter);
   }, [firebaseUser, seedCloudWorkspace, session?.mode, session?.role]);
+
+  const removeLegacyDemoRecords = useCallback(async (): Promise<{
+    ok: boolean;
+    removedCount: number;
+    error?: string;
+  }> => {
+    if (session?.role !== 'super_admin') {
+      return { ok: false, removedCount: 0, error: 'Only Super Admin can remove old demo records.' };
+    }
+    const demoMembers = data.members.filter((m) => isLegacyDemoMemberId(m.id));
+    const demoPurchases = data.purchases.filter((p) => isLegacyDemoPurchaseId(p.id));
+    const removedCount = demoMembers.length + demoPurchases.length;
+
+    try {
+      if (session?.mode === 'cloud' && firebaseUser && removedCount > 0) {
+        const batch = writeBatch(db);
+        demoMembers.forEach((m) => batch.delete(doc(db, 'members', m.id)));
+        demoPurchases.forEach((p) => batch.delete(doc(db, 'purchases', p.id)));
+        await batch
+          .commit()
+          .catch((e) => handleFirestoreError(e, OperationType.DELETE, 'legacy-demo-cleanup'));
+      }
+
+      const cleaned: WorkspaceData = {
+        ...data,
+        members: data.members.filter((m) => !isLegacyDemoMemberId(m.id)),
+        purchases: data.purchases.filter((p) => !isLegacyDemoPurchaseId(p.id)),
+      };
+      saveDemoWorkspace(cleaned);
+      setData(cleaned);
+      return { ok: true, removedCount };
+    } catch (err) {
+      return {
+        ok: false,
+        removedCount: 0,
+        error: err instanceof Error ? err.message : 'Could not remove old demo records.',
+      };
+    }
+  }, [data, firebaseUser, session?.mode, session?.role]);
 
   const refreshWorkspace = useCallback(async () => {
     setRefreshing(true);
@@ -995,42 +1640,72 @@ export function useBusinessStore() {
         data.settings.rankBasis
       );
 
+      const safePin = (input.pinCode.trim() || DEFAULT_USER_PASSWORD).slice(0, 12);
+      if (safePin.length < 4) {
+        return { ok: false, error: 'Password must be at least 4 characters (max 12 characters).' };
+      }
+      const safeCode = code.slice(0, 32);
+      const safeName = input.name.trim().slice(0, 120);
+      const safeMobile = input.mobile.trim().slice(0, 24);
+      if (safeCode.length < 2) {
+        return { ok: false, error: 'Member ID must be at least 2 characters.' };
+      }
+      if (safeMobile.length < 5) {
+        return { ok: false, error: 'Phone number must be at least 5 characters.' };
+      }
+
       const newMember: Member = {
-        id: code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || makeId('hb'),
-        memberCode: code,
-        name: input.name.trim(),
-        mobile: input.mobile.trim(),
-        teamName: input.teamName.trim() || upline.teamName,
+        id: (safeCode.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || makeId('hb')).slice(0, 128),
+        memberCode: safeCode,
+        name: safeName,
+        mobile: safeMobile,
+        teamName: (input.teamName.trim() || upline.teamName || 'Heebaws').slice(0, 80),
         place: (input.place || '').trim().slice(0, 120),
         uplineId: upline.id,
         uplineBranch: input.uplineBranch,
-        ancestorIds: chain.ancestorIds,
-        ancestorUids: chain.ancestorUids,
-        ownerUid: (input.ownerUid || '').trim(),
-        personalBv: initialBv.personalBv,
-        branch1TotalBv: initialBv.branch1TotalBv,
-        branch2TotalBv: initialBv.branch2TotalBv,
-        branch1ActiveBv: initialBv.branch1ActiveBv,
-        branch2ActiveBv: initialBv.branch2ActiveBv,
+        ancestorIds: chain.ancestorIds.slice(0, 50),
+        ancestorUids: chain.ancestorUids.slice(0, 50),
+        ownerUid: (input.ownerUid || '').trim().slice(0, 128),
+        personalBv: Math.max(0, Number(initialBv.personalBv) || 0),
+        branch1TotalBv: Math.max(0, Number(initialBv.branch1TotalBv) || 0),
+        branch2TotalBv: Math.max(0, Number(initialBv.branch2TotalBv) || 0),
+        branch1ActiveBv: Math.max(0, Number(initialBv.branch1ActiveBv) || 0),
+        branch2ActiveBv: Math.max(0, Number(initialBv.branch2ActiveBv) || 0),
         totalPaidIncome: 0,
-        rankLevel: initialBv.rankLevel,
-        rankName: initialBv.rankName,
-        remarks: input.remarks.trim(),
-        pinCode: input.pinCode.trim() || DEFAULT_USER_PASSWORD,
+        rankLevel: Math.min(20, Math.max(0, Math.trunc(initialBv.rankLevel || 0))),
+        rankName: (initialBv.rankName || 'Starter').slice(0, 60),
+        remarks: input.remarks.trim().slice(0, 500),
+        pinCode: safePin,
         createdAt: now,
         updatedAt: now,
       };
 
       if (session?.mode === 'cloud') {
-        await setDoc(doc(db, 'members', newMember.id), newMember).catch((e) =>
-          handleFirestoreError(e, OperationType.CREATE, `members/${newMember.id}`)
-        );
+        try {
+          await setDoc(doc(db, 'members', newMember.id), newMember).catch((e) =>
+            handleFirestoreError(e, OperationType.CREATE, `members/${newMember.id}`)
+          );
+        } catch (err) {
+          let detail = 'Could not save member to Firebase Cloud.';
+          if (err instanceof Error) {
+            try {
+              const parsed = JSON.parse(err.message) as { error?: string };
+              detail = parsed.error || err.message;
+            } catch {
+              detail = err.message;
+            }
+          }
+          return { ok: false, error: `Firebase save failed: ${detail}` };
+        }
       }
 
-      commitWorkspace((prev) => ({
+      const nextState = commitWorkspace((prev) => ({
         ...prev,
         members: [...prev.members, newMember],
       }));
+      if (session?.mode === 'cloud') {
+        saveDemoWorkspace(nextState);
+      }
 
       return { ok: true, member: newMember };
     },
@@ -1071,38 +1746,302 @@ export function useBusinessStore() {
 
       const now = new Date().toISOString();
       const chain = buildAncestorChain(data.members, updates.uplineId);
+      const safePin = (updates.pinCode.trim() || existing.pinCode || DEFAULT_USER_PASSWORD).slice(0, 12);
       const updatedMember: Member = {
         ...existing,
-        name: updates.name.trim(),
-        mobile: updates.mobile.trim(),
-        teamName: updates.teamName.trim(),
-        place: updates.place !== undefined ? updates.place.trim().slice(0, 120) : (existing.place ?? ''),
+        name: updates.name.trim().slice(0, 120),
+        mobile: updates.mobile.trim().slice(0, 24),
+        teamName: (updates.teamName.trim() || existing.teamName || 'Heebaws').slice(0, 80),
+        place: updates.place !== undefined ? updates.place.trim().slice(0, 120) : (existing.place ?? '').slice(0, 120),
         uplineId: updates.uplineId,
         uplineBranch: updates.uplineBranch,
-        ancestorIds: chain.ancestorIds,
-        ancestorUids: chain.ancestorUids,
-        ownerUid: updates.ownerUid !== undefined ? updates.ownerUid.trim() : existing.ownerUid,
-        remarks: updates.remarks.trim(),
-        pinCode: updates.pinCode.trim() || existing.pinCode,
-        rankLevel: updates.rankLevel ?? existing.rankLevel,
-        rankName: updates.rankName ?? existing.rankName,
+        ancestorIds: chain.ancestorIds.slice(0, 50),
+        ancestorUids: chain.ancestorUids.slice(0, 50),
+        ownerUid: (updates.ownerUid !== undefined ? updates.ownerUid.trim() : existing.ownerUid).slice(0, 128),
+        remarks: updates.remarks.trim().slice(0, 500),
+        pinCode: safePin.length >= 4 ? safePin : DEFAULT_USER_PASSWORD,
+        rankLevel: Math.min(20, Math.max(0, Math.trunc(updates.rankLevel ?? existing.rankLevel))),
+        rankName: (updates.rankName ?? existing.rankName ?? 'Starter').slice(0, 60),
         updatedAt: now,
       };
 
       if (session?.mode === 'cloud') {
-        await setDoc(doc(db, 'members', memberId), updatedMember).catch((e) =>
-          handleFirestoreError(e, OperationType.UPDATE, `members/${memberId}`)
-        );
+        try {
+          await setDoc(doc(db, 'members', memberId), updatedMember).catch((e) =>
+            handleFirestoreError(e, OperationType.UPDATE, `members/${memberId}`)
+          );
+        } catch (err) {
+          let detail = 'Could not update member in Firebase Cloud.';
+          if (err instanceof Error) {
+            try {
+              const parsed = JSON.parse(err.message) as { error?: string };
+              detail = parsed.error || err.message;
+            } catch {
+              detail = err.message;
+            }
+          }
+          return { ok: false, error: `Firebase update failed: ${detail}` };
+        }
       }
 
-      commitWorkspace((prev) => ({
+      const nextState = commitWorkspace((prev) => ({
         ...prev,
         members: prev.members.map((m) => (m.id === memberId ? updatedMember : m)),
       }));
+      if (session?.mode === 'cloud') {
+        saveDemoWorkspace(nextState);
+      }
 
       return { ok: true };
     },
     [commitWorkspace, data.members, session?.mode]
+  );
+
+  const insertMemberBetweenAction = useCallback(
+    async (input: {
+      targetChildId: string;
+      childBranchOnNew: BranchNumber;
+      carrySubtreeBvToNewBranch: boolean;
+      memberCode: string;
+      name: string;
+      mobile: string;
+      place?: string;
+      teamName: string;
+      remarks: string;
+      pinCode: string;
+      initialPersonalBv?: number;
+      initialBranch1Bv?: number;
+      initialBranch2Bv?: number;
+    }): Promise<{ ok: boolean; error?: string; member?: Member }> => {
+      const code = input.memberCode.trim().toUpperCase();
+      if (!code || !input.name.trim() || !input.mobile.trim()) {
+        return { ok: false, error: 'Member ID, name, and mobile number are required.' };
+      }
+
+      const targetChild = data.members.find((m) => m.id === input.targetChildId);
+      if (!targetChild) {
+        return { ok: false, error: 'Selected child member could not be found.' };
+      }
+      if (!targetChild.uplineId) {
+        return { ok: false, error: 'Cannot insert above a top-level root member.' };
+      }
+
+      if (session?.role === 'admin' && session.scopedMemberId) {
+        if (!isMemberInLeaderScope(data.members, session.scopedMemberId, targetChild.id, false)) {
+          return { ok: false, error: 'You can only insert between members inside your assigned team.' };
+        }
+      } else if (session?.role === 'member' && session.memberId) {
+        if (!isMemberInLeaderScope(data.members, session.memberId, targetChild.id, false)) {
+          return { ok: false, error: 'You can only insert between members under your own downline.' };
+        }
+      }
+
+      const now = new Date().toISOString();
+      const initialBv = computeInitialMemberBvAndRank(
+        {
+          personalBv: input.initialPersonalBv,
+          branch1Bv: input.initialBranch1Bv,
+          branch2Bv: input.initialBranch2Bv,
+        },
+        data.rankRules,
+        data.settings.rankBasis
+      );
+
+      const newMember: Member = {
+        id: code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || makeId('hb'),
+        memberCode: code,
+        name: input.name.trim(),
+        mobile: input.mobile.trim(),
+        teamName: input.teamName.trim() || targetChild.teamName,
+        place: (input.place || '').trim().slice(0, 120),
+        uplineId: targetChild.uplineId,
+        uplineBranch: targetChild.uplineBranch,
+        ancestorIds: [],
+        ancestorUids: [],
+        ownerUid: '',
+        personalBv: initialBv.personalBv,
+        branch1TotalBv: initialBv.branch1TotalBv,
+        branch2TotalBv: initialBv.branch2TotalBv,
+        branch1ActiveBv: initialBv.branch1ActiveBv,
+        branch2ActiveBv: initialBv.branch2ActiveBv,
+        totalPaidIncome: 0,
+        rankLevel: initialBv.rankLevel,
+        rankName: initialBv.rankName,
+        remarks: input.remarks.trim(),
+        pinCode: input.pinCode.trim() || DEFAULT_USER_PASSWORD,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const res = insertMemberBetween(data.members, {
+        targetChildId: targetChild.id,
+        newMember,
+        childBranchOnNew: input.childBranchOnNew,
+        carrySubtreeBvToNewBranch: input.carrySubtreeBvToNewBranch,
+        rankRules: data.rankRules,
+        rankBasis: data.settings.rankBasis,
+        nowIso: now,
+      });
+
+      if (!res.ok || !res.insertedMember) {
+        return { ok: false, error: res.error || 'Could not insert member between nodes.' };
+      }
+
+      if (session?.mode === 'cloud') {
+        const ops = res.touchedIds
+          .map((tid) => {
+            const m = res.updatedMembers.find((item) => item.id === tid);
+            return m ? { collection: 'members', id: tid, data: m } : null;
+          })
+          .filter((x): x is { collection: string; id: string; data: Member } => Boolean(x));
+        await commitBatchedWrites(ops);
+      }
+
+      commitWorkspace((prev) => ({
+        ...prev,
+        members: res.updatedMembers,
+      }));
+
+      return { ok: true, member: res.insertedMember };
+    },
+    [
+      commitWorkspace,
+      data.members,
+      data.rankRules,
+      data.settings.rankBasis,
+      session?.memberId,
+      session?.mode,
+      session?.role,
+      session?.scopedMemberId,
+    ]
+  );
+
+  const updateMemberBvDirectAction = useCallback(
+    async (input: {
+      memberId: string;
+      personalBv: number;
+      branch1TotalBv: number;
+      branch2TotalBv: number;
+      branch1ActiveBv?: number;
+      branch2ActiveBv?: number;
+      propagateDiffToUplines: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (session?.role === 'admin' && session.scopedMemberId) {
+        if (!isMemberInLeaderScope(data.members, session.scopedMemberId, input.memberId, true)) {
+          return { ok: false, error: 'You can only update BV for yourself or your assigned team.' };
+        }
+      } else if (session?.role === 'member' && session.memberId) {
+        if (!isMemberInLeaderScope(data.members, session.memberId, input.memberId, true)) {
+          return { ok: false, error: 'You can only update BV for yourself or your downline team.' };
+        }
+      }
+
+      const now = new Date().toISOString();
+      const res = updateMemberBvDirect(data.members, {
+        ...input,
+        rankRules: data.rankRules,
+        rankBasis: data.settings.rankBasis,
+        nowIso: now,
+      });
+
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Could not update BV values.' };
+      }
+
+      if (session?.mode === 'cloud') {
+        const ops = res.touchedIds
+          .map((tid) => {
+            const m = res.updatedMembers.find((item) => item.id === tid);
+            return m ? { collection: 'members', id: tid, data: m } : null;
+          })
+          .filter((x): x is { collection: string; id: string; data: Member } => Boolean(x));
+        await commitBatchedWrites(ops);
+      }
+
+      commitWorkspace((prev) => ({
+        ...prev,
+        members: res.updatedMembers,
+      }));
+
+      return { ok: true };
+    },
+    [
+      commitWorkspace,
+      data.members,
+      data.rankRules,
+      data.settings.rankBasis,
+      session?.memberId,
+      session?.mode,
+      session?.role,
+      session?.scopedMemberId,
+    ]
+  );
+
+  const importMergeWorkspace = useCallback(
+    async (
+      incoming: Partial<WorkspacePayload>
+    ): Promise<{ ok: boolean; error?: string; stats?: MergeStats }> => {
+      try {
+        const { merged, stats } = mergeWorkspaceData(data, incoming);
+        if (session?.mode === 'cloud' && firebaseUser) {
+          if (session.role !== 'super_admin') {
+            return {
+              ok: false,
+              error: 'In Firebase Cloud mode, only the Super Admin Google account can merge backups to cloud.',
+            };
+          }
+          const ops: Array<{ collection: string; id: string; data: unknown }> = [];
+          merged.members.forEach((m) => ops.push({ collection: 'members', id: m.id, data: m }));
+          merged.purchases.forEach((p) => ops.push({ collection: 'purchases', id: p.id, data: p }));
+          merged.products.forEach((p) => ops.push({ collection: 'products', id: p.id, data: p }));
+          merged.rankRules.forEach((r) => ops.push({ collection: 'ranks', id: r.id, data: r }));
+          merged.notices.forEach((n) => ops.push({ collection: 'notices', id: n.id, data: n }));
+          merged.settlements.forEach((s) => ops.push({ collection: 'settlements', id: s.id, data: s }));
+          merged.subAdmins.forEach((sa) =>
+            ops.push({
+              collection: 'sub_admins',
+              id: sa.id,
+              data: { ...sa, scopedMemberId: sa.scopedMemberId ?? null },
+            })
+          );
+          ops.push({ collection: 'settings', id: 'global', data: merged.settings });
+          await commitBatchedWrites(ops);
+          setCloudEmpty(merged.members.length === 0 && merged.products.length === 0);
+        }
+        // Always persist local backup cache safely without removing any existing data
+        saveDemoWorkspace(merged);
+        setData(merged);
+        return { ok: true, stats };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to merge backup.',
+        };
+      }
+    },
+    [data, firebaseUser, session?.mode, session?.role]
+  );
+
+  const mergeLocalToCloud = useCallback(
+    async (): Promise<{ ok: boolean; error?: string; stats?: MergeStats }> => {
+      if (session?.mode !== 'cloud' || !firebaseUser || session.role !== 'super_admin') {
+        return {
+          ok: false,
+          error: 'Sign in with the Super Admin Google account to merge local data into Firebase Cloud.',
+        };
+      }
+      try {
+        const localRaw = localStorage.getItem(DEMO_STORAGE_KEY);
+        if (!localRaw) {
+          return { ok: false, error: 'No local browser data found to merge.' };
+        }
+        const localParsed = JSON.parse(localRaw) as Partial<WorkspacePayload>;
+        return await importMergeWorkspace(localParsed);
+      } catch {
+        return { ok: false, error: 'Could not read local browser workspace data.' };
+      }
+    },
+    [firebaseUser, importMergeWorkspace, session?.mode, session?.role]
   );
 
   // --- Direct BV Logging & Ledger Edit/Reject ---
@@ -1378,15 +2317,21 @@ export function useBusinessStore() {
       const updated: SubAdmin = {
         ...existing,
         password: trimmed,
+        scopedMemberId: existing.scopedMemberId ?? null,
         updatedAt: now,
       };
+      if (session?.mode === 'cloud') {
+        await setDoc(doc(db, 'sub_admins', subAdminId), updated).catch((e) =>
+          handleFirestoreError(e, OperationType.UPDATE, `sub_admins/${subAdminId}`)
+        );
+      }
       commitWorkspace((prev) => ({
         ...prev,
         subAdmins: prev.subAdmins.map((a) => (a.id === subAdminId ? updated : a)),
       }));
       return { ok: true };
     },
-    [commitWorkspace, data.subAdmins]
+    [commitWorkspace, data.subAdmins, session?.mode]
   );
 
   const addSubAdmin = useCallback(
@@ -1439,13 +2384,19 @@ export function useBusinessStore() {
         updatedAt: now,
       };
 
+      if (session?.mode === 'cloud') {
+        await setDoc(doc(db, 'sub_admins', subAdmin.id), subAdmin).catch((e) =>
+          handleFirestoreError(e, OperationType.CREATE, `sub_admins/${subAdmin.id}`)
+        );
+      }
+
       commitWorkspace((prev) => ({
         ...prev,
         subAdmins: [subAdmin, ...prev.subAdmins],
       }));
       return { ok: true };
     },
-    [authStatus.adminUsername, commitWorkspace, data.settings.appName, data.subAdmins, session?.role]
+    [authStatus.adminUsername, commitWorkspace, data.settings.appName, data.subAdmins, session?.mode, session?.role]
   );
 
   const createAdminOrganization = useCallback(
@@ -1557,7 +2508,10 @@ export function useBusinessStore() {
       };
 
       if (session?.mode === 'cloud') {
-        await setDoc(doc(db, 'members', newMember.id), newMember).catch((e) =>
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'members', newMember.id), newMember);
+        batch.set(doc(db, 'sub_admins', subAdmin.id), subAdmin);
+        await batch.commit().catch((e) =>
           handleFirestoreError(e, OperationType.CREATE, `members/${newMember.id}`)
         );
       }
@@ -1615,24 +2569,34 @@ export function useBusinessStore() {
         appName: updates.appName.trim() || data.settings.appName || 'Heebaws',
         updatedAt: now,
       };
+      if (session?.mode === 'cloud') {
+        await setDoc(doc(db, 'sub_admins', subAdminId), updated).catch((e) =>
+          handleFirestoreError(e, OperationType.UPDATE, `sub_admins/${subAdminId}`)
+        );
+      }
       commitWorkspace((prev) => ({
         ...prev,
         subAdmins: prev.subAdmins.map((a) => (a.id === subAdminId ? updated : a)),
       }));
       return { ok: true };
     },
-    [commitWorkspace, data.settings.appName, data.subAdmins, session?.role]
+    [commitWorkspace, data.settings.appName, data.subAdmins, session?.mode, session?.role]
   );
 
   const deleteSubAdmin = useCallback(
     async (subAdminId: string) => {
       if (session?.role !== 'super_admin') return;
+      if (session?.mode === 'cloud') {
+        await deleteDoc(doc(db, 'sub_admins', subAdminId)).catch((e) =>
+          handleFirestoreError(e, OperationType.DELETE, `sub_admins/${subAdminId}`)
+        );
+      }
       commitWorkspace((prev) => ({
         ...prev,
         subAdmins: prev.subAdmins.filter((a) => a.id !== subAdminId),
       }));
     },
-    [commitWorkspace, session?.role]
+    [commitWorkspace, session?.mode, session?.role]
   );
 
   const updateAppName = useCallback(
@@ -1643,6 +2607,15 @@ export function useBusinessStore() {
       }
       const now = new Date().toISOString();
       if (session?.role === 'admin' && session.subAdminId) {
+        const currentSub = data.subAdmins.find((a) => a.id === session.subAdminId);
+        if (currentSub && session?.mode === 'cloud') {
+          await setDoc(doc(db, 'sub_admins', currentSub.id), {
+            ...currentSub,
+            scopedMemberId: currentSub.scopedMemberId ?? null,
+            appName: clean,
+            updatedAt: now,
+          }).catch((e) => handleFirestoreError(e, OperationType.UPDATE, `sub_admins/${currentSub.id}`));
+        }
         commitWorkspace((prev) => ({
           ...prev,
           subAdmins: prev.subAdmins.map((a) =>
@@ -2042,6 +3015,8 @@ export function useBusinessStore() {
     refreshing,
     cloudError,
     cloudEmpty,
+    autoSyncNote,
+    clearAutoSyncNote: () => setAutoSyncNote(null),
     claimAdminAccount,
     loginAsMember,
     loginWithCredentials,
@@ -2057,9 +3032,30 @@ export function useBusinessStore() {
     logout,
     seedCloudWorkspace,
     resetDemoData,
+    removeLegacyDemoRecords,
+    legacyDemoCount: countLegacyDemoRecords(data.members, data.purchases),
     refreshWorkspace,
     addMember,
     updateMember,
+    insertMemberBetween: insertMemberBetweenAction,
+    updateMemberBvDirect: updateMemberBvDirectAction,
+    importMergeWorkspace,
+    mergeLocalToCloud,
+    localMemberCount: getLocalMemberCount(),
+    localDataSnapshot: loadLocalSnapshot() || data,
+    unsyncedLocalCount:
+      session?.mode === 'cloud'
+        ? countUnsyncedLocalMembers(data.members, loadLocalSnapshot()?.members || [])
+        : 0,
+    cloudAdmins,
+    cloudRequests,
+    myAccessRequest,
+    needsCloudApproval,
+    requestCloudAccess,
+    checkCloudAccessAndEnter,
+    approveCloudAccess,
+    dismissCloudAccess,
+    removeCloudAdmin,
     leaderUpdateMember,
     logBvEntry,
     leaderLogBvEntry,

@@ -85,7 +85,7 @@ export interface RankRule {
   updatedAt: string;
 }
 
-export type NoticeCategory = 'Announcement' | 'Poster' | 'Payout' | 'Rank';
+export type NoticeCategory = 'Announcement' | 'Poster' | 'BV Update' | 'Rank' | 'Payout';
 
 export interface Notice {
   id: string;
@@ -131,6 +131,22 @@ export interface PayoutPreview {
   carryForwardBranch1: number;
   carryForwardBranch2: number;
   strongerBranch: 1 | 2 | 0;
+}
+
+export interface CloudAdminRecord {
+  uid: string;
+  email: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface CloudAccessRequest {
+  uid: string;
+  email: string;
+  name: string;
+  status: 'pending' | 'approved' | 'dismissed';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type PortalRole = 'super_admin' | 'admin' | 'member';

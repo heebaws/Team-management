@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { BusinessSettings, Member, Purchase } from '../types/business';
-import { computePayoutPreview, getBvTargetLabel } from './treeLogic';
+import { computeBranchVolumeSummary, getBvTargetLabel } from './treeLogic';
 
 function formatNumber(n: number): string {
   return n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -23,7 +23,7 @@ export function exportMembersDirectoryPdf(
   members: Member[],
   filterSummary: string,
   settings: BusinessSettings,
-  includePayouts = true,
+  _includePayouts = false,
   appName = settings.appName || 'Heebaws'
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
@@ -50,7 +50,7 @@ export function exportMembersDirectoryPdf(
     'Personal BV',
     'B1 Total BV',
     'B2 Total BV',
-    ...(includePayouts ? ['Est. Payout'] : []),
+    'Matched BV',
   ];
 
   autoTable(doc, {
@@ -58,7 +58,7 @@ export function exportMembersDirectoryPdf(
     head: [headers],
     body: members.map((m) => {
       const upline = m.uplineId ? memberMap.get(m.uplineId)?.memberCode ?? m.uplineId : 'Root';
-      const payout = computePayoutPreview(m.branch1ActiveBv, m.branch2ActiveBv, settings.payoutRate);
+      const vol = computeBranchVolumeSummary(m.branch1ActiveBv, m.branch2ActiveBv);
       return [
         m.memberCode,
         m.name,
@@ -71,7 +71,7 @@ export function exportMembersDirectoryPdf(
         formatNumber(m.personalBv),
         formatNumber(m.branch1TotalBv),
         formatNumber(m.branch2TotalBv),
-        ...(includePayouts ? [`${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`] : []),
+        formatNumber(vol.matchedBv),
       ];
     }),
     styles: { fontSize: 8, cellPadding: 5, textColor: [15, 23, 42] },
@@ -88,17 +88,16 @@ export function exportMemberProfilePdf(
   memberPurchases: Purchase[],
   downline: Member[],
   settings: BusinessSettings,
-  includePayouts = true,
+  _includePayouts = false,
   appName = settings.appName || 'Heebaws'
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const upline = member.uplineId
     ? allMembers.find((m) => m.id === member.uplineId)
     : null;
-  const payout = computePayoutPreview(
+  const vol = computeBranchVolumeSummary(
     member.branch1ActiveBv,
-    member.branch2ActiveBv,
-    settings.payoutRate
+    member.branch2ActiveBv
   );
 
   doc.setFontSize(17);
@@ -129,18 +128,14 @@ export function exportMemberProfilePdf(
       'Active Volume',
       `${formatNumber(member.branch1ActiveBv)} BV`,
       `${formatNumber(member.branch2ActiveBv)} BV`,
-      `Matched: ${formatNumber(payout.matchedBv)} BV`,
+      `Matched: ${formatNumber(vol.matchedBv)} BV`,
     ],
-    ...(includePayouts
-      ? [
-          [
-            'Next Cycle Carry-Forward',
-            `${formatNumber(payout.carryForwardBranch1)} BV`,
-            `${formatNumber(payout.carryForwardBranch2)} BV`,
-            `Est. 12.5% Payout: ${settings.currencySymbol}${formatNumber(payout.payoutAmount)}`,
-          ],
-        ]
-      : []),
+    [
+      'Branch Difference BV',
+      `${formatNumber(vol.carryForwardBranch1)} BV`,
+      `${formatNumber(vol.carryForwardBranch2)} BV`,
+      `Downline: ${downline.length} member(s)`,
+    ],
   ];
 
   autoTable(doc, {

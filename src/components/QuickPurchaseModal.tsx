@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowDownLeft,
   ArrowDownRight,
@@ -10,13 +10,13 @@ import {
   Leaf,
   Package,
   PlusCircle,
-  Search,
   Sparkles,
   TrendingUp,
   UserCheck,
   X,
 } from 'lucide-react';
 import type { BvCreditTarget, Member } from '../types/business';
+import { SearchableMemberSelect } from './SearchableMemberSelect';
 
 export function getProductCategoryIcon(category: string, className = 'w-4 h-4') {
   const normalized = category.toLowerCase();
@@ -69,8 +69,6 @@ export function BvEntryBuilderForm({
   onDone,
   submitLabel = 'Add BV',
 }: BvEntryBuilderFormProps) {
-  const [memberSearch, setMemberSearch] = useState('');
-  const [memberPickerOpen, setMemberPickerOpen] = useState(false);
   const [creditTarget, setCreditTarget] = useState<BvCreditTarget>(initialTarget);
   const [bvInput, setBvInput] = useState('500');
   const [notes, setNotes] = useState('');
@@ -84,16 +82,6 @@ export function BvEntryBuilderForm({
 
   const targetMember =
     members.find((m) => m.id === selectedMemberId) ?? members[0] ?? null;
-
-  const filteredMembers = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
-    if (!q) return members.slice(0, 50);
-    return members
-      .filter((m) =>
-        `${m.memberCode} ${m.name} ${m.mobile} ${m.teamName}`.toLowerCase().includes(q)
-      )
-      .slice(0, 50);
-  }, [memberSearch, members]);
 
   const parsedBv = Number(bvInput);
   const validBv = Number.isFinite(parsedBv) && parsedBv > 0 ? parsedBv : 0;
@@ -193,114 +181,50 @@ export function BvEntryBuilderForm({
         </div>
       )}
 
-      {/* 1. Receiving Member Picker (1 clean item per member) */}
+      {/* 1. Receiving Member Picker (Instant Letter/Word Search) */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <label
-            htmlFor="quick-bv-member-select"
-            className="text-xs font-semibold text-slate-800 flex items-center gap-1.5"
-          >
-            <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
-            1. Select Member
-          </label>
-          {members.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setMemberPickerOpen((v) => !v)}
-              className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap"
-            >
-              {memberPickerOpen ? 'Use dropdown' : 'Search member'}
-            </button>
-          )}
-        </div>
+        <label
+          htmlFor="quick-bv-member-select"
+          className="text-xs font-semibold text-slate-800 flex items-center gap-1.5"
+        >
+          <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
+          1. Select Member
+        </label>
 
-        {targetMember && (
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-mono font-bold text-emerald-700">
-                  {targetMember.memberCode}
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span className="font-semibold text-slate-900 truncate">
-                  {targetMember.name}
-                </span>
-                {targetMember.id === selfMemberId && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span className="text-emerald-700 font-medium">Self</span>
-                  </>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {targetMember.rankName} · B1 {targetMember.branch1TotalBv.toLocaleString()} · Main ID{' '}
-                {targetMember.personalBv.toLocaleString()} · B2{' '}
-                {targetMember.branch2TotalBv.toLocaleString()} BV
-              </p>
-            </div>
-            {members.length > 1 && !memberPickerOpen && (
-              <select
-                id="quick-bv-member-select"
-                aria-label="Choose member"
-                value={targetMember.id}
-                onChange={(e) => onChangeMemberId(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white max-w-[230px]"
-              >
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.memberCode} — {m.name}
-                    {m.id === selfMemberId ? ' (Self)' : ''}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        )}
-
-        {memberPickerOpen && (
-          <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                aria-label="Search member"
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Type name, Member ID (HB-003), or mobile..."
-                className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {filteredMembers.length === 0 ? (
-                <p className="p-3 text-xs text-slate-500 text-center">No matching members.</p>
-              ) : (
-                filteredMembers.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      onChangeMemberId(m.id);
-                      setMemberPickerOpen(false);
-                    }}
-                    className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
-                      m.id === targetMember?.id ? 'bg-emerald-50 font-semibold' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="truncate">
-                      <span className="font-mono text-emerald-700">{m.memberCode}</span> · {m.name}
-                    </span>
-                    <span className="text-[11px] text-slate-500 font-mono shrink-0">
-                      {m.rankName}
-                    </span>
-                  </button>
-                ))
+        {members.length > 1 ? (
+          <SearchableMemberSelect
+            id="quick-bv-member-select"
+            ariaLabel="Select member for BV entry"
+            members={members}
+            value={targetMember?.id || ''}
+            onChange={onChangeMemberId}
+            selfMemberId={selfMemberId}
+            required
+          />
+        ) : targetMember ? (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-mono font-bold text-emerald-700">
+                {targetMember.memberCode}
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="font-semibold text-slate-900">{targetMember.name}</span>
+              {targetMember.id === selfMemberId && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-emerald-700 font-medium">Self</span>
+                </>
               )}
             </div>
           </div>
+        ) : null}
+
+        {targetMember && (
+          <p className="text-[11px] text-slate-500 tabular-nums px-0.5">
+            {targetMember.rankName} · B1 {targetMember.branch1TotalBv.toLocaleString()} · Main ID{' '}
+            {targetMember.personalBv.toLocaleString()} · B2{' '}
+            {targetMember.branch2TotalBv.toLocaleString()} BV
+          </p>
         )}
       </div>
 

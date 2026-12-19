@@ -75,9 +75,9 @@ export const STARTER_NOTICES: Notice[] = [
   },
   {
     id: 'notice-3',
-    title: 'Payout Rule Reminder: 12.5% on Matched Branch BV',
-    body: 'Example: If your Branch 1 has 8,000 BV and Branch 2 has 5,000 BV, your payout is 12.5% × 5,000 = 625. The remaining 3,000 BV on Branch 1 stays active and carries forward to the next payout cycle.',
-    category: 'Payout',
+    title: 'Branch Volume Tracking & Matched BV Guide',
+    body: 'This portal tracks Personal BV, Branch 1 BV, and Branch 2 BV across your network. Matched BV is always the smaller of your active Branch 1 and Branch 2 volumes (for example, 8,000 BV on Branch 1 and 5,000 BV on Branch 2 gives 5,000 Matched BV with 3,000 BV remaining on Branch 1).',
+    category: 'Announcement',
     posterUrl: '',
     pinned: false,
     createdAt: '2026-12-02T09:15:00.000Z',

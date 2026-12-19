@@ -4,7 +4,7 @@ import {
   ArrowDownRight,
   Award,
   Bell,
-  CheckCircle2,
+  Cloud,
   FileDown,
   GitBranch,
   KeyRound,
@@ -20,11 +20,12 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Tag,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -32,6 +33,8 @@ import type {
   BranchNumber,
   BusinessSettings,
   BvCreditTarget,
+  CloudAccessRequest,
+  CloudAdminRecord,
   Member,
   Notice,
   Product,
@@ -42,7 +45,7 @@ import type {
   SubAdmin,
 } from '../types/business';
 import {
-  computePayoutPreview,
+  computeBranchVolumeSummary,
   DEFAULT_USER_PASSWORD,
   filterAndPaginateMembers,
   getBvTargetLabel,
@@ -62,7 +65,12 @@ import { MemberProfileDrawer } from './MemberProfileDrawer';
 import { MobileBottomNav } from './MobileBottomNav';
 import { NoticeBoardView } from './NoticeBoardView';
 import { getProductCategoryIcon, QuickBvModal } from './QuickPurchaseModal';
+import { CloudAccessPanel } from './CloudAccessPanel';
+import { SearchableMemberSelect } from './SearchableMemberSelect';
+import { SyncBackupModal } from './SyncBackupModal';
+import { UpdateBvModal } from './UpdateBvModal';
 import type { AuthServerStatus } from '../store/useBusinessStore';
+import type { MergeStats, WorkspacePayload } from '../utils/workspaceSync';
 
 type AdminTab = 'overview' | 'tree' | 'members' | 'purchases' | 'catalog' | 'admins' | 'notices';
 
@@ -79,10 +87,29 @@ interface AdminWorkspaceProps {
   subAdmins: SubAdmin[];
   cloudEmpty: boolean;
   loadingCloud: boolean;
+  autoSyncNote?: string | null;
+  onDismissAutoSyncNote?: () => void;
+  localMemberCount: number;
+  legacyDemoCount?: number;
+  unsyncedLocalCount: number;
+  cloudAdmins: CloudAdminRecord[];
+  cloudRequests: CloudAccessRequest[];
   refreshing?: boolean;
   onRefresh?: () => Promise<void>;
   onSeedCloud: () => Promise<void>;
   onConnectCloud: () => Promise<void>;
+  onApproveCloudAccess: (input: {
+    uid: string;
+    email: string;
+    name: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onDismissCloudAccess: (uid: string) => Promise<void>;
+  onRemoveCloudAdmin: (uid: string) => Promise<void>;
+  onImportMerge: (
+    payload: Partial<WorkspacePayload>
+  ) => Promise<{ ok: boolean; error?: string; stats?: MergeStats }>;
+  onMergeLocalToCloud: () => Promise<{ ok: boolean; error?: string; stats?: MergeStats }>;
+  onRemoveLegacyDemo?: () => Promise<{ ok: boolean; removedCount: number; error?: string }>;
   onChangeAdminPassword: (
     currentPassword: string,
     newPassword: string,
@@ -126,7 +153,6 @@ interface AdminWorkspaceProps {
   onDeleteSubAdmin: (subAdminId: string) => Promise<void>;
   onUpdateAppName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenThemeEditor: () => void;
-  onResetDemo: () => void | Promise<void>;
   onLogout: () => Promise<void>;
   onAddMember: (input: {
     memberCode: string;
@@ -157,6 +183,30 @@ interface AdminWorkspaceProps {
       rankName?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
+  onInsertMemberBetween: (input: {
+    targetChildId: string;
+    childBranchOnNew: BranchNumber;
+    carrySubtreeBvToNewBranch: boolean;
+    memberCode: string;
+    name: string;
+    mobile: string;
+    place?: string;
+    teamName: string;
+    remarks: string;
+    pinCode: string;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateMemberBvDirect: (input: {
+    memberId: string;
+    personalBv: number;
+    branch1TotalBv: number;
+    branch2TotalBv: number;
+    branch1ActiveBv?: number;
+    branch2ActiveBv?: number;
+    propagateDiffToUplines: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onAdminLogBvEntry: (input: {
     memberId: string;
     creditTarget: BvCreditTarget;
@@ -217,10 +267,23 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     subAdmins,
     cloudEmpty,
     loadingCloud,
+    autoSyncNote = null,
+    onDismissAutoSyncNote,
+    localMemberCount,
+    legacyDemoCount = 0,
+    unsyncedLocalCount,
+    cloudAdmins,
+    cloudRequests,
     refreshing = false,
     onRefresh,
     onSeedCloud,
     onConnectCloud,
+    onApproveCloudAccess,
+    onDismissCloudAccess,
+    onRemoveCloudAdmin,
+    onImportMerge,
+    onMergeLocalToCloud,
+    onRemoveLegacyDemo,
     onChangeAdminPassword,
     onChangeSubAdminPassword,
     onAddSubAdmin,
@@ -229,10 +292,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     onDeleteSubAdmin,
     onUpdateAppName,
     onOpenThemeEditor,
-    onResetDemo,
     onLogout,
     onAddMember,
     onUpdateMember,
+    onInsertMemberBetween,
+    onUpdateMemberBvDirect,
     onAdminLogBvEntry,
     onAdminUpdateBvEntry,
     onSaveProduct,
@@ -240,7 +304,6 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     onSaveRankRule,
     onDeleteRankRule,
     onUpdateSettings,
-    onRunSettlement,
     onSaveNotice,
     onDeleteNotice,
   } = props;
@@ -265,14 +328,11 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   const [profileMemberId, setProfileMemberId] = useState<string | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [insertBetweenTarget, setInsertBetweenTarget] = useState<Member | null>(null);
+  const [updateBvMemberId, setUpdateBvMemberId] = useState<string | null>(null);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [defaultUplineId, setDefaultUplineId] = useState('');
   const [defaultBranch, setDefaultBranch] = useState<BranchNumber>(1);
-
-  // Weekly settlement state
-  const [cycleLabel, setCycleLabel] = useState(
-    `Week ${new Date().toISOString().slice(0, 10)}`
-  );
-  const [settlementFeedback, setSettlementFeedback] = useState<string | null>(null);
 
   // BV Ledger state
   const [purchaseSearch, setPurchaseSearch] = useState('');
@@ -411,48 +471,33 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     );
   }, [isSuperAdmin, scopedMembers, session.memberId, session.scopedMemberId]);
 
-  const rootPayout = useMemo(
-    () =>
-      rootMember
-        ? computePayoutPreview(
-            rootMember.branch1ActiveBv,
-            rootMember.branch2ActiveBv,
-            settings.payoutRate
-          )
-        : computePayoutPreview(0, 0, settings.payoutRate),
-    [rootMember, settings.payoutRate]
-  );
-
-  const memberMap = useMemo(
-    () => new Map(members.map((m) => [m.id, m])),
-    [members]
-  );
-
-  const profileMember = profileMemberId ? memberMap.get(profileMemberId) ?? null : null;
-
-  const eligibleForPayout = useMemo(
+  const memberBvSummaries = useMemo(
     () =>
       members
         .map((m) => ({
           member: m,
-          preview: computePayoutPreview(
-            m.branch1ActiveBv,
-            m.branch2ActiveBv,
-            settings.payoutRate
-          ),
+          volume: computeBranchVolumeSummary(m.branch1ActiveBv, m.branch2ActiveBv),
         }))
-        .filter((item) => item.preview.matchedBv > 0)
-        .sort((a, b) => b.preview.payoutAmount - a.preview.payoutAmount),
-    [members, settings.payoutRate]
+        .sort(
+          (a, b) =>
+            b.volume.matchedBv - a.volume.matchedBv ||
+            b.member.branch1TotalBv + b.member.branch2TotalBv - (a.member.branch1TotalBv + a.member.branch2TotalBv)
+        ),
+    [members]
   );
 
-  const totalEligiblePayoutAmount = useMemo(
+  const membersWithMatchedBv = useMemo(
+    () => memberBvSummaries.filter((item) => item.volume.matchedBv > 0),
+    [memberBvSummaries]
+  );
+
+  const totalMatchedBv = useMemo(
     () =>
-      eligibleForPayout.reduce(
-        (sum, item) => Number((sum + item.preview.payoutAmount).toFixed(2)),
+      membersWithMatchedBv.reduce(
+        (sum, item) => Number((sum + item.volume.matchedBv).toFixed(2)),
         0
       ),
-    [eligibleForPayout]
+    [membersWithMatchedBv]
   );
 
   const topRootsCount = useMemo(
@@ -498,6 +543,13 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     [branchFilter, rankFilter, rankFilterMode, scopedMembers, searchQuery, sortDir, sortField]
   );
 
+  const memberMap = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
+  );
+
+  const profileMember = profileMemberId ? memberMap.get(profileMemberId) ?? null : null;
+
   const mainIdSelfPurchases = useMemo(
     () =>
       rootMember
@@ -506,7 +558,6 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     [rootMember, scopedPurchases]
   );
   void mainIdSelfPurchases;
-  void rootPayout;
 
   const filteredPurchases = useMemo(() => {
     const q = purchaseSearch.trim().toLowerCase();
@@ -539,26 +590,23 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
     });
   }, [purchasePeriodFilter, purchaseScopeFilter, purchaseSearch, purchaseStatusFilter, purchaseTargetFilter, rootMember?.id, scopedPurchases]);
 
-  const handleSettlePayouts = async () => {
-    const res = await onRunSettlement(cycleLabel);
-    if (res.count === 0) {
-      setSettlementFeedback('No members currently have matched BV across both branches to settle.');
-    } else {
-      setSettlementFeedback(
-        `Settled ${res.count} member payout(s) totaling ${settings.currencySymbol}${res.totalPaid.toLocaleString()}. Leftover BV carried forward.`
-      );
-    }
-  };
-
   const openAddMemberModal = (uplineId?: string, branch: BranchNumber = 1) => {
     setEditingMember(null);
+    setInsertBetweenTarget(null);
     setDefaultUplineId(uplineId || topTreeRootMember?.id || scopedMembers[0]?.id || '');
     setDefaultBranch(branch);
     setMemberModalOpen(true);
   };
 
   const openEditMemberModal = (member: Member) => {
+    setInsertBetweenTarget(null);
     setEditingMember(member);
+    setMemberModalOpen(true);
+  };
+
+  const openInsertBetweenModal = (child: Member) => {
+    setEditingMember(null);
+    setInsertBetweenTarget(child);
     setMemberModalOpen(true);
   };
 
@@ -641,7 +689,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
     {
       id: 'overview',
-      label: isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview',
+      label: isSuperAdmin ? 'Network BV Overview' : 'Team BV Overview',
       icon: <LayoutDashboard className="w-4 h-4" />,
     },
     { id: 'tree', label: 'Member Tree', icon: <GitBranch className="w-4 h-4" /> },
@@ -658,7 +706,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
 
   const activeNavLabel =
     navItems.find((n) => n.id === tab)?.label ??
-    (isSuperAdmin ? 'Weekly BV & Payouts' : 'Team BV Overview');
+    (isSuperAdmin ? 'Network BV Overview' : 'Team BV Overview');
 
   const adminByMemberId = useMemo(() => {
     const map = new Map<string, SubAdmin>();
@@ -819,18 +867,19 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               {session.displayName}
             </p>
             <p className="text-xs text-slate-400">
-              {session.mode === 'cloud' ? 'Cloud Sync Active' : 'Local Workspace'}
+              {session.mode === 'cloud'
+                ? 'Live Auto-Sync (Firebase)'
+                : 'Local Workspace (This Device)'}
             </p>
           </div>
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => void onResetDemo()}
-              className="w-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg text-left transition-colors"
-            >
-              Reset Starter Data
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSyncModalOpen(true)}
+            className="w-full px-3 py-1.5 text-xs font-medium text-emerald-300 hover:text-white hover:bg-slate-800 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            Sync &amp; Backup
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -921,18 +970,17 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               </nav>
             </div>
             <div className="space-y-1 border-t border-slate-800 pt-3">
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void onResetDemo();
-                  }}
-                  className="w-full px-3 py-2 text-xs font-medium text-slate-300 hover:text-white text-left"
-                >
-                  Reset Starter Data
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSyncModalOpen(true);
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-emerald-300 hover:text-white flex items-center gap-2"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                Sync &amp; Backup
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1041,6 +1089,17 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             </button>
             <button
               type="button"
+              onClick={() =>
+                setUpdateBvMemberId(topTreeRootMember?.id || scopedMembers[0]?.id || null)
+              }
+              disabled={scopedMembers.length === 0}
+              className="hidden sm:inline-flex px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors items-center gap-1.5 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Update BV</span>
+            </button>
+            <button
+              type="button"
               onClick={() => openQuickBv()}
               className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
@@ -1060,6 +1119,66 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-6 max-w-7xl w-full mx-auto space-y-6">
+          {session.mode !== 'cloud' && (
+            <div
+              role="alert"
+              className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950"
+            >
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  <strong>Offline (This Device Only):</strong> Changes added here will <strong>not</strong> appear on other phones until you connect Firebase Cloud with Google.
+                </span>
+              </div>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void onConnectCloud()}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+                >
+                  Connect Google Sync
+                </button>
+              )}
+            </div>
+          )}
+
+          {autoSyncNote && (
+            <div
+              role="status"
+              className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-900"
+            >
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{autoSyncNote}</span>
+              </div>
+              {onDismissAutoSyncNote && (
+                <button
+                  type="button"
+                  onClick={onDismissAutoSyncNote}
+                  aria-label="Dismiss auto-sync message"
+                  className="p-1 text-emerald-700 hover:bg-emerald-100 rounded"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {isSuperAdmin && legacyDemoCount > 0 && onRemoveLegacyDemo && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-amber-900">
+                Found <strong>{legacyDemoCount} old demo record(s)</strong> (from earlier testing). Remove only those old demo records without touching UMER OP, SADAKKATHULLA, or any real members.
+              </div>
+              <button
+                type="button"
+                onClick={() => void onRemoveLegacyDemo()}
+                className="px-3.5 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap"
+              >
+                Remove Old Demo Records
+              </button>
+            </div>
+          )}
+
           {isSuperAdmin && session.mode === 'cloud' && cloudEmpty && (
             <div className="bg-white border border-emerald-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
@@ -1067,24 +1186,51 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                   Cloud Database Ready
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Your Firestore workspace is currently empty. Load the starter catalog, rank rules, and UMER OP &amp; SADAKKATHULLA accounts, then manage admins under Manage Admins.
+                  Your Firestore workspace is currently empty. Initialize it with UMER OP, SADAKKATHULLA, official rank rules, and catalog — or import your existing backup JSON via Sync &amp; Backup. No demo accounts are added.
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSyncModalOpen(true)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
+                >
+                  Import Backup (.json)
+                </button>
+                <button
+                  type="button"
+                  onClick={onSeedCloud}
+                  disabled={loadingCloud}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+                >
+                  {loadingCloud ? 'Initializing...' : 'Initialize Real Accounts'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isSuperAdmin && session.mode === 'cloud' && !cloudEmpty && unsyncedLocalCount > 0 && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs text-emerald-900">
+                <Cloud className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  This device has <strong>{unsyncedLocalCount} local member(s)</strong> not yet in Firebase Cloud. Merge them safely without overwriting newer records.
+                </span>
               </div>
               <button
                 type="button"
-                onClick={onSeedCloud}
-                disabled={loadingCloud}
-                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+                onClick={() => setSyncModalOpen(true)}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
               >
-                {loadingCloud ? 'Loading...' : 'Load Starter Data to Cloud'}
+                Review &amp; Merge to Cloud
               </button>
             </div>
           )}
 
-          {/* OVERVIEW TAB (Super Admin: Weekly BV & Payouts | Delegated Admin: Team BV Overview) */}
+          {/* OVERVIEW TAB (Super Admin: Network BV Overview | Delegated Admin: Team BV Overview) */}
           {tab === 'overview' && isSuperAdmin && (
             <div className="space-y-6">
-              {/* 4-column KPI strip (Developer / Platform Control) */}
+              {/* 4-column KPI strip (BV & Organization Data) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
@@ -1115,16 +1261,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 <div className="bg-white border border-emerald-200 rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs text-emerald-800">
-                      Pending Payout Pool ({(settings.payoutRate * 100).toFixed(1)}%)
+                      Matched Branch BV
                     </p>
-                    <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <TrendingUp className="w-4 h-4 text-emerald-700 shrink-0" />
                   </div>
                   <p className="mt-1.5 text-2xl font-mono font-bold text-emerald-800 tabular-nums">
-                    {settings.currencySymbol}
-                    {totalEligiblePayoutAmount.toLocaleString()}
+                    {totalMatchedBv.toLocaleString()} BV
                   </p>
                   <p className="mt-1 text-xs text-emerald-700 tabular-nums truncate">
-                    {eligibleForPayout.length} eligible member(s) in queue
+                    {membersWithMatchedBv.length} member(s) with matched BV
                   </p>
                 </div>
 
@@ -1198,55 +1343,30 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </button>
               </div>
 
-              {/* Weekly Settlement & Carry-Forward */}
+              {/* Member BV Summary (Data & BV display only) */}
               <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                 <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-slate-200">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900">
-                      Weekly Payout BV Calculation Queue
+                      Member BV Summary
                     </h2>
                     <p className="text-sm text-slate-600 mt-0.5">
-                      Weekly payout is calculated directly from matched branch BV: {(settings.payoutRate * 100).toFixed(1)}% × min(Branch 1, Branch 2). Each BV pays once; excess BV carries forward to next week.
+                      Live Personal BV, Branch 1 BV, Branch 2 BV, and Matched BV (smaller of Branch 1 and Branch 2) across all members.
                     </p>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div>
-                      <label htmlFor="cycle-label-input" className="sr-only">
-                        Settlement cycle name
-                      </label>
-                      <input
-                        id="cycle-label-input"
-                        type="text"
-                        value={cycleLabel}
-                        onChange={(e) => setCycleLabel(e.target.value)}
-                        className="px-3 py-2 text-xs border border-slate-300 rounded-lg w-44"
-                        placeholder="Cycle label"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleSettlePayouts}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      Settle Weekly Payouts
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('purchases')}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    Open BV Ledger
+                  </button>
                 </div>
 
-                {settlementFeedback && (
-                  <div
-                    role="status"
-                    className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-900"
-                  >
-                    {settlementFeedback}
-                  </div>
-                )}
-
-                {eligibleForPayout.length === 0 ? (
+                {memberBvSummaries.length === 0 ? (
                   <p className="text-sm text-slate-500 py-4">
-                    All currently matched branch BVs have been settled. New BV entries will populate the next cycle automatically.
+                    No members added yet. Add a member or admin organization to begin tracking BV data.
                   </p>
                 ) : (
                   <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1254,15 +1374,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                         <tr>
                           <th className="py-2.5 px-3 font-medium">Member</th>
-                          <th className="py-2.5 px-3 font-medium text-right">B1 Active BV</th>
-                          <th className="py-2.5 px-3 font-medium text-right">B2 Active BV</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Personal BV</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Branch 1 BV</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Branch 2 BV</th>
                           <th className="py-2.5 px-3 font-medium text-right">Matched BV</th>
-                          <th className="py-2.5 px-3 font-medium text-right">12.5% Payout</th>
-                          <th className="py-2.5 px-3 font-medium text-right">Carry-Forward Next Week</th>
+                          <th className="py-2.5 px-3 font-medium">Rank</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {eligibleForPayout.map(({ member, preview }) => (
+                        {memberBvSummaries.map(({ member, volume }) => (
                           <tr key={member.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3">
                               <button
@@ -1272,70 +1392,33 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                               >
                                 {member.memberCode} · {member.name}
                               </button>
+                              {member.place && (
+                                <div className="text-[11px] text-slate-500">{member.place}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                              {member.personalBv.toLocaleString()} BV
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                              {member.branch1ActiveBv.toLocaleString()}
+                              <div className="text-slate-900">{member.branch1TotalBv.toLocaleString()} BV</div>
+                              <div className="text-[11px] text-slate-500">
+                                Active: {member.branch1ActiveBv.toLocaleString()}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                              {member.branch2ActiveBv.toLocaleString()}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
-                              {preview.matchedBv.toLocaleString()}
+                              <div className="text-slate-900">{member.branch2TotalBv.toLocaleString()} BV</div>
+                              <div className="text-[11px] text-slate-500">
+                                Active: {member.branch2ActiveBv.toLocaleString()}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-800">
-                              {settings.currencySymbol}
-                              {preview.payoutAmount.toLocaleString()}
+                              <div>{volume.matchedBv.toLocaleString()} BV</div>
+                              <div className="text-[11px] font-normal text-slate-500">
+                                Diff: {volume.differenceBv.toLocaleString()}
+                              </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                              B1 {preview.carryForwardBranch1.toLocaleString()} · B2{' '}
-                              {preview.carryForwardBranch2.toLocaleString()}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              {/* Settlement Ledger History */}
-              <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Settled Payout History ({settlements.length})
-                </h2>
-                {settlements.length === 0 ? (
-                  <p className="text-sm text-slate-500">
-                    No cycles settled yet. Click &ldquo;Settle Weekly Payouts&rdquo; above to record a payout cycle and carry forward excess BV.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                        <tr>
-                          <th className="py-2.5 px-3 font-medium">Cycle</th>
-                          <th className="py-2.5 px-3 font-medium">Member</th>
-                          <th className="py-2.5 px-3 font-medium text-right">Matched BV</th>
-                          <th className="py-2.5 px-3 font-medium text-right">Paid Amount</th>
-                          <th className="py-2.5 px-3 font-medium text-right">Carried Forward</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {settlements.slice(0, 25).map((s) => (
-                          <tr key={s.id}>
-                            <td className="py-2.5 px-3 text-slate-700">{s.cycleLabel}</td>
-                            <td className="py-2.5 px-3 font-medium text-slate-900">
-                              {s.memberCode} · {s.memberName}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                              {s.matchedBv.toLocaleString()}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                              {settings.currencySymbol}
-                              {s.payoutAmount.toLocaleString()}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                              B1 {s.carryForwardBranch1.toLocaleString()} · B2{' '}
-                              {s.carryForwardBranch2.toLocaleString()}
+                            <td className="py-2.5 px-3 text-slate-700">
+                              {member.rankName}
                             </td>
                           </tr>
                         ))}
@@ -1488,6 +1571,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
               onSelectProfile={(m) => setProfileMemberId(m.id)}
               onAddUnderMember={(uplineId, branch) => openAddMemberModal(uplineId, branch)}
               onAddBvForMember={(m) => openQuickBv(m.id)}
+              onUpdateBvForMember={(m) => setUpdateBvMemberId(m.id)}
+              onInsertBetween={(child) => openInsertBetweenModal(child)}
             />
           )}
 
@@ -1554,7 +1639,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                           fullFilteredMembersForPdf,
                           summary,
                           settings,
-                          isSuperAdmin,
+                          false,
                           effectiveAppName
                         );
                       }}
@@ -1702,6 +1787,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     openAddMemberModal(uplineId, branch)
                   }
                   onAddBvForMember={(m) => openQuickBv(m.id)}
+                  onUpdateBvForMember={(m) => setUpdateBvMemberId(m.id)}
+                  onInsertBetween={(child) => openInsertBetweenModal(child)}
                 />
               ) : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1800,6 +1887,15 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                                     >
                                       <PlusCircle className="w-3 h-3" />
                                       Add BV
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setUpdateBvMemberId(m.id)}
+                                      aria-label={`Update BV for ${m.name}`}
+                                      className="px-2 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded inline-flex items-center gap-1"
+                                    >
+                                      <SlidersHorizontal className="w-3 h-3" />
+                                      Update BV
                                     </button>
                                     <button
                                       type="button"
@@ -2209,7 +2305,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                 </div>
               </section>
 
-              {/* Rank Rules & Payout Configuration */}
+              {/* Rank Rules Configuration */}
               <section className="lg:col-span-5 space-y-6">
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                   <div className="flex items-center gap-2">
@@ -2219,45 +2315,25 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     </h2>
                   </div>
 
-                  <div className="grid sm:grid-cols-2 gap-3 pb-4 border-b border-slate-200">
-                    <div>
-                      <label
-                        htmlFor="rank-basis-select"
-                        className="block text-xs font-medium text-slate-700 mb-1"
-                      >
-                        Rank Calculation Type
-                      </label>
-                      <select
-                        id="rank-basis-select"
-                        value={settings.rankBasis}
-                        onChange={(e) =>
-                          onUpdateSettings({ rankBasis: e.target.value as RankBasis })
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="weaker_branch">Matching GBV (Weaker Branch Total BV)</option>
-                        <option value="total_network">Total Network BV (B1 + B2 + Personal)</option>
-                        <option value="personal_plus_team">Personal + Weaker Branch BV</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="currency-symbol-input"
-                        className="block text-xs font-medium text-slate-700 mb-1"
-                      >
-                        Currency Symbol
-                      </label>
-                      <input
-                        id="currency-symbol-input"
-                        type="text"
-                        value={settings.currencySymbol}
-                        maxLength={6}
-                        onChange={(e) =>
-                          onUpdateSettings({ currencySymbol: e.target.value || '₹' })
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
-                      />
-                    </div>
+                  <div className="pb-4 border-b border-slate-200">
+                    <label
+                      htmlFor="rank-basis-select"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Rank Calculation Type
+                    </label>
+                    <select
+                      id="rank-basis-select"
+                      value={settings.rankBasis}
+                      onChange={(e) =>
+                        onUpdateSettings({ rankBasis: e.target.value as RankBasis })
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="weaker_branch">Matching GBV (Weaker Branch Total BV)</option>
+                      <option value="total_network">Total Network BV (B1 + B2 + Personal)</option>
+                      <option value="personal_plus_team">Personal + Weaker Branch BV</option>
+                    </select>
                   </div>
 
                   <form
@@ -2457,20 +2533,32 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                     </div>
                   </form>
 
-                  {session.mode !== 'cloud' && (
-                    <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
-                      <p className="text-xs text-slate-500">
-                        Need multi-device cloud sync with Firebase?
-                      </p>
+                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+                    <p className="text-xs text-slate-500 flex-1 min-w-[180px]">
+                      {session.mode === 'cloud'
+                        ? 'Connected to Firebase Cloud. Export or merge backup files safely.'
+                        : 'Saved on this device only. Export/merge backups or connect Firebase Cloud.'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={onConnectCloud}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                        onClick={() => setSyncModalOpen(true)}
+                        className="px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5"
                       >
-                        Connect Google Sync
+                        <Cloud className="w-3.5 h-3.5" />
+                        Open Sync &amp; Backup
                       </button>
+                      {session.mode !== 'cloud' && (
+                        <button
+                          type="button"
+                          onClick={onConnectCloud}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                        >
+                          Connect Google Sync
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </div>
               </section>
             </div>
@@ -2479,6 +2567,18 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           {/* MANAGE ADMINS TAB (Super Admin Only) */}
           {tab === 'admins' && isSuperAdmin && (
             <div className="grid lg:grid-cols-12 gap-6 items-start">
+              <CloudAccessPanel
+                mode={session.mode === 'cloud' ? 'cloud' : 'local'}
+                currentEmail={session.email}
+                cloudAdmins={cloudAdmins}
+                cloudRequests={cloudRequests}
+                unsyncedLocalCount={unsyncedLocalCount}
+                onConnectCloud={onConnectCloud}
+                onMergeLocalToCloud={onMergeLocalToCloud}
+                onApproveCloudAccess={onApproveCloudAccess}
+                onDismissCloudAccess={onDismissCloudAccess}
+                onRemoveCloudAdmin={onRemoveCloudAdmin}
+              />
               <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -2543,11 +2643,14 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                       >
                         Select Existing User to Make Admin
                       </label>
-                      <select
+                      <SearchableMemberSelect
                         id="subadmin-promote-member"
+                        ariaLabel="Select existing user to make admin"
+                        members={members.filter((m) => !adminByMemberId.has(m.id))}
                         value={subAdminScopedMemberId}
-                        onChange={(e) => {
-                          const mid = e.target.value;
+                        placeholder="Choose a user..."
+                        compact
+                        onChange={(mid) => {
                           setSubAdminScopedMemberId(mid);
                           const chosen = memberMap.get(mid);
                           if (chosen) {
@@ -2556,19 +2659,8 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                             setSubAdminAppName(chosen.teamName || settings.appName || 'Heebaws');
                           }
                         }}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                         required
-                      >
-                        <option value="">Choose a user...</option>
-                        {members
-                          .filter((m) => !adminByMemberId.has(m.id))
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.memberCode} · {m.name} ({m.mobile}
-                              {m.place ? ` · ${m.place}` : ''})
-                            </option>
-                          ))}
-                      </select>
+                      />
                       <p className="mt-1 text-[11px] text-slate-500">
                         Grants Admin access strictly to this user&apos;s own team without modifying any upline or sibling BV.
                       </p>
@@ -2657,19 +2749,16 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
                         >
                           Parent Admin Link (Optional)
                         </label>
-                        <select
+                        <SearchableMemberSelect
                           id="subadmin-parent"
+                          ariaLabel="Parent admin link"
+                          members={members}
                           value={subAdminParentId}
-                          onChange={(e) => setSubAdminParentId(e.target.value)}
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="">Independent Organization (No parent link)</option>
-                          {members.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              Under {m.memberCode} · {m.name} ({m.teamName})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(mid) => setSubAdminParentId(mid)}
+                          allowEmpty
+                          emptyLabel="Independent Organization (No parent link)"
+                          compact
+                        />
 
                         {subAdminParentId && (
                           <div className="grid grid-cols-2 gap-2">
@@ -3050,7 +3139,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         purchases={scopedPurchases}
         settings={settings}
         canEdit={true}
-        showPayouts={isSuperAdmin}
+        showPayouts={false}
         appName={effectiveAppName}
         onClose={() => setProfileMemberId(null)}
         onSelectMember={(m) => setProfileMemberId(m.id)}
@@ -3062,20 +3151,33 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
           setProfileMemberId(null);
           openQuickBv(m.id);
         }}
+        onUpdateBv={(m) => {
+          setProfileMemberId(null);
+          setUpdateBvMemberId(m.id);
+        }}
+        onInsertBetween={(child) => {
+          setProfileMemberId(null);
+          openInsertBetweenModal(child);
+        }}
       />
 
-      {/* Add / Edit Member Modal */}
+      {/* Add / Edit / Insert-Between Member Modal */}
       <MemberFormModal
         open={memberModalOpen}
         editingMember={editingMember}
+        insertBetweenTarget={insertBetweenTarget}
         availableUplines={scopedMembers}
         defaultUplineId={defaultUplineId}
         defaultBranch={defaultBranch}
         rankRules={rankRules}
         isAdmin={true}
-        onClose={() => setMemberModalOpen(false)}
+        onClose={() => {
+          setMemberModalOpen(false);
+          setInsertBetweenTarget(null);
+        }}
         onSubmitNew={onAddMember}
         onSubmitEdit={onUpdateMember}
+        onSubmitInsertBetween={onInsertMemberBetween}
       />
 
       {/* Edit / Reject BV Entry Modal */}
@@ -3219,6 +3321,42 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
         onSubmit={onAdminLogBvEntry}
       />
 
+      {/* Direct Update BV Modal (Admin) */}
+      <UpdateBvModal
+        open={Boolean(updateBvMemberId)}
+        members={scopedMembers}
+        initialMemberId={updateBvMemberId || topTreeRootMember?.id || scopedMembers[0]?.id || ''}
+        selfMemberId={isSuperAdmin ? null : rootMember?.id ?? null}
+        onClose={() => setUpdateBvMemberId(null)}
+        onSubmit={onUpdateMemberBvDirect}
+      />
+
+      {/* Sync & Backup Modal */}
+      <SyncBackupModal
+        open={syncModalOpen}
+        mode={session.mode === 'cloud' ? 'cloud' : 'local'}
+        canSyncCloud={isSuperAdmin}
+        isSuperAdmin={isSuperAdmin}
+        localMemberCount={localMemberCount}
+        legacyDemoCount={legacyDemoCount}
+        currentData={{
+          members,
+          products,
+          purchases,
+          rankRules,
+          notices,
+          settlements,
+          settings,
+          subAdmins,
+        }}
+        cloudBusy={loadingCloud}
+        onClose={() => setSyncModalOpen(false)}
+        onConnectCloud={onConnectCloud}
+        onImportMerge={onImportMerge}
+        onMergeLocalToCloud={onMergeLocalToCloud}
+        onRemoveLegacyDemo={onRemoveLegacyDemo}
+      />
+
       {/* Mobile Bottom Navigation */}
       <MobileBottomNav
         items={
@@ -3226,7 +3364,7 @@ export function AdminWorkspace(props: AdminWorkspaceProps) {
             ? [
                 {
                   id: 'overview',
-                  label: 'Payouts',
+                  label: 'Overview',
                   icon: <LayoutDashboard className="w-4 h-4" />,
                   active: tab === 'overview',
                   onClick: () => setTab('overview'),

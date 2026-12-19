@@ -145,7 +145,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
-        data.category in ['Announcement', 'Poster', 'Payout', 'Rank'] &&
+        data.category in ['Announcement', 'Poster', 'BV Update', 'Payout', 'Rank'] &&
         data.posterUrl is string && data.posterUrl.size() <= 200000 &&
         data.pinned is bool &&
         data.createdAt is string && data.createdAt.size() <= 40 &&
@@ -188,6 +188,30 @@ service cloud.firestore {
         data.rankBasis in ['weaker_branch', 'total_network', 'personal_plus_team'] &&
         data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
         (!('appName' in data) || (data.appName is string && data.appName.size() <= 80)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidSubAdmin(data) {
+      return data.keys().hasAll(['id', 'username', 'displayName', 'password', 'scopedMemberId', 'appName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'username', 'displayName', 'password', 'scopedMemberId', 'appName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 64 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.password is string && data.password.size() >= 4 && data.password.size() <= 64 &&
+        (data.scopedMemberId == null || isValidId(data.scopedMemberId)) &&
+        data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.status in ['pending', 'approved', 'dismissed'] &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
         data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
@@ -311,6 +335,37 @@ service cloud.firestore {
       allow list: if isSignedIn();
       allow create, update: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
       allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    match /sub_admins/{subAdminId} {
+      allow get: if isAdmin() && isValidId(subAdminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(subAdminId) && isValidSubAdmin(incoming());
+      allow update: if isAdmin() && isValidId(subAdminId) && isValidSubAdmin(incoming()) &&
+        incoming().id == existing().id && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(subAdminId);
+    }
+
+    match /access_requests/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(uid) && isValidAccessRequest(incoming()) &&
+        request.auth.uid == uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'pending';
+      allow update: if isVerified() && isValidId(uid) && isValidAccessRequest(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().email == existing().email &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
     }
   }
 }

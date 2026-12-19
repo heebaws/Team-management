@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  GitCommitHorizontal,
   KeyRound,
   MapPin,
   Pencil,
@@ -13,10 +14,12 @@ import {
 } from 'lucide-react';
 import type { BranchNumber, Member, RankRule } from '../types/business';
 import { DEFAULT_USER_PASSWORD } from '../utils/treeLogic';
+import { SearchableMemberSelect } from './SearchableMemberSelect';
 
 interface MemberFormModalProps {
   open: boolean;
   editingMember: Member | null;
+  insertBetweenTarget?: Member | null;
   availableUplines: Member[];
   defaultUplineId: string;
   defaultBranch?: BranchNumber;
@@ -52,11 +55,27 @@ interface MemberFormModalProps {
       rankName?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
+  onSubmitInsertBetween?: (input: {
+    targetChildId: string;
+    childBranchOnNew: BranchNumber;
+    carrySubtreeBvToNewBranch: boolean;
+    memberCode: string;
+    name: string;
+    mobile: string;
+    place?: string;
+    teamName: string;
+    remarks: string;
+    pinCode: string;
+    initialPersonalBv?: number;
+    initialBranch1Bv?: number;
+    initialBranch2Bv?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function MemberFormModal({
   open,
   editingMember,
+  insertBetweenTarget = null,
   availableUplines,
   defaultUplineId,
   defaultBranch = 1,
@@ -65,6 +84,7 @@ export function MemberFormModal({
   onClose,
   onSubmitNew,
   onSubmitEdit,
+  onSubmitInsertBetween,
 }: MemberFormModalProps) {
   const [memberCode, setMemberCode] = useState('');
   const [name, setName] = useState('');
@@ -80,6 +100,8 @@ export function MemberFormModal({
   const [initialBranch2Bv, setInitialBranch2Bv] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [rankLevel, setRankLevel] = useState(0);
+  const [childBranchOnNew, setChildBranchOnNew] = useState<BranchNumber>(1);
+  const [carrySubtreeBv, setCarrySubtreeBv] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -116,8 +138,15 @@ export function MemberFormModal({
       setInitialPersonalBv('');
       setInitialBranch1Bv('');
       setInitialBranch2Bv('');
+      setChildBranchOnNew(1);
+      setCarrySubtreeBv(false);
+      if (insertBetweenTarget) {
+        setTeamName(insertBetweenTarget.teamName ?? '');
+        setUplineId(insertBetweenTarget.uplineId ?? defaultUplineId);
+        setUplineBranch(insertBetweenTarget.uplineBranch);
+      }
     }
-  }, [availableUplines, defaultBranch, defaultUplineId, editingMember, open]);
+  }, [availableUplines, defaultBranch, defaultUplineId, editingMember, insertBetweenTarget, open]);
 
   if (!open) return null;
 
@@ -151,6 +180,27 @@ export function MemberFormModal({
         } else {
           onClose();
         }
+      } else if (insertBetweenTarget && onSubmitInsertBetween) {
+        const res = await onSubmitInsertBetween({
+          targetChildId: insertBetweenTarget.id,
+          childBranchOnNew,
+          carrySubtreeBvToNewBranch: carrySubtreeBv,
+          memberCode,
+          name,
+          mobile,
+          place,
+          teamName,
+          remarks,
+          pinCode,
+          initialPersonalBv: Number(initialPersonalBv) || 0,
+          initialBranch1Bv: Number(initialBranch1Bv) || 0,
+          initialBranch2Bv: Number(initialBranch2Bv) || 0,
+        });
+        if (!res.ok) {
+          setError(res.error || 'Could not insert member between nodes.');
+        } else {
+          onClose();
+        }
       } else {
         const res = await onSubmitNew({
           memberCode,
@@ -172,35 +222,69 @@ export function MemberFormModal({
           onClose();
         }
       }
+    } catch (err) {
+      let message = 'Could not save member to database. Please check your connection and try again.';
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          message = parsed.error || err.message;
+        } catch {
+          message = err.message;
+        }
+      }
+      setError(message);
     } finally {
       setSaving(false);
     }
   };
 
+  const insertUpperUpline = insertBetweenTarget?.uplineId
+    ? availableUplines.find((u) => u.id === insertBetweenTarget.uplineId) ?? null
+    : null;
+  const childSubtreeTotal = insertBetweenTarget
+    ? insertBetweenTarget.personalBv +
+      insertBetweenTarget.branch1TotalBv +
+      insertBetweenTarget.branch2TotalBv
+    : 0;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={editingMember ? `Edit ${editingMember.name}` : 'Add New Member'}
+      aria-label={
+        editingMember
+          ? `Edit ${editingMember.name}`
+          : insertBetweenTarget
+          ? `Insert Member Between ${insertUpperUpline?.name || 'Upline'} and ${insertBetweenTarget.name}`
+          : 'Add New Member'
+      }
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
         <div className="sticky top-0 z-10 bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
               {editingMember ? (
                 <Pencil className="w-4 h-4" />
+              ) : insertBetweenTarget ? (
+                <GitCommitHorizontal className="w-4 h-4" />
               ) : (
                 <UserPlus className="w-4 h-4" />
               )}
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-slate-900 truncate">
-                {editingMember ? `Edit Member · ${editingMember.memberCode}` : 'Add New Member'}
+                {editingMember
+                  ? `Edit Member · ${editingMember.memberCode}`
+                  : insertBetweenTarget
+                  ? 'Insert Member Between'
+                  : 'Add New Member'}
               </h2>
               <p className="text-xs text-slate-500 truncate">
                 {editingMember
                   ? 'Update profile details, team placement, or password'
+                  : insertBetweenTarget
+                  ? `Places new member between ${insertUpperUpline?.name || 'Upline'} and ${insertBetweenTarget.name}`
                   : 'Place a new member under Branch 1 or Branch 2'}
               </p>
             </div>
@@ -222,6 +306,58 @@ export function MemberFormModal({
               className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"
             >
               {error}
+            </div>
+          )}
+
+          {insertBetweenTarget && !editingMember && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2.5 text-xs">
+              <p className="text-emerald-900 leading-relaxed">
+                New member will sit under{' '}
+                <strong>
+                  {insertUpperUpline ? `${insertUpperUpline.name} (${insertUpperUpline.memberCode})` : 'Upline'}
+                </strong>{' '}
+                on <strong>Branch {insertBetweenTarget.uplineBranch}</strong>, and{' '}
+                <strong>
+                  {insertBetweenTarget.name} ({insertBetweenTarget.memberCode})
+                </strong>{' '}
+                will move right beneath the new member.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-emerald-900">
+                  Place {insertBetweenTarget.name} on:
+                </span>
+                {([1, 2] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setChildBranchOnNew(b)}
+                    className={`px-3 py-1 rounded-md border font-semibold transition-colors ${
+                      childBranchOnNew === b
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                    }`}
+                  >
+                    Branch {b}
+                  </button>
+                ))}
+              </div>
+              {childSubtreeTotal > 0 && (
+                <label className="flex items-start gap-2 text-[11px] text-emerald-900 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={carrySubtreeBv}
+                    onChange={(e) => setCarrySubtreeBv(e.target.checked)}
+                    className="mt-0.5 rounded border-emerald-400 text-emerald-700"
+                  />
+                  <span>
+                    Carry <strong>{insertBetweenTarget.name}</strong>&apos;s existing subtree volume (
+                    <span className="font-mono font-semibold">
+                      {childSubtreeTotal.toLocaleString('en-IN')} BV
+                    </span>
+                    ) onto Branch {childBranchOnNew} of the new member (keeps upper upline totals unchanged).
+                  </span>
+                </label>
+              )}
             </div>
           )}
 
@@ -351,8 +487,8 @@ export function MemberFormModal({
             />
           </div>
 
-          {(!editingMember || editingMember.uplineId !== null) && (
-            <div className="grid sm:grid-cols-2 gap-4">
+          {!insertBetweenTarget && (!editingMember || editingMember.uplineId !== null) && (
+            <div className="space-y-4">
               <div>
                 <label
                   htmlFor="member-form-upline"
@@ -361,21 +497,15 @@ export function MemberFormModal({
                   <GitBranch className="w-3 h-3 text-slate-500" />
                   Place Under Upline
                 </label>
-                <select
+                <SearchableMemberSelect
                   id="member-form-upline"
+                  ariaLabel="Place under upline"
+                  members={availableUplines.filter((u) => u.id !== editingMember?.id)}
                   value={uplineId}
-                  onChange={(e) => setUplineId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  onChange={(nextId) => setUplineId(nextId)}
+                  placeholder="Tap to search upline by letter, name, ID, or phone..."
                   required
-                >
-                  {availableUplines
-                    .filter((u) => u.id !== editingMember?.id)
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.memberCode} — {u.name}
-                      </option>
-                    ))}
-                </select>
+                />
               </div>
 
               <div>
@@ -530,7 +660,13 @@ export function MemberFormModal({
               disabled={saving}
               className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
             >
-              {saving ? 'Saving...' : editingMember ? 'Save Changes' : 'Add Member'}
+              {saving
+                ? 'Saving...'
+                : editingMember
+                ? 'Save Changes'
+                : insertBetweenTarget
+                ? 'Insert Member Between'
+                : 'Add Member'}
             </button>
           </div>
         </form>
